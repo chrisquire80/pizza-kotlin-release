@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pizza</string>
+    <string name="ch_count_name">Timer in corso</string>
+    <string name="ch_count_desc">Conto alla rovescia cottura o pieghe sul blocco schermo.</string>
+    <string name="ch_done_name">Fine timer</string>
+    <string name="ch_done_desc">Avviso con suono e vibrazione quando il timer finisce.</string>
+    <string name="ch_done_watch_name">Fine timer (Solo Watch)</string>
+    <string name="ch_done_watch_desc">Notifica prioritaria inoltrata allo smartwatch senza suono ne vibrazione sul telefono.</string>
+    <string name="ch_step_name">Promemoria Timeline</string>
+    <string name="ch_step_desc">Avvisi programmati per impasto, pieghe, frigo, staglio e forno.</string>
+</resources>

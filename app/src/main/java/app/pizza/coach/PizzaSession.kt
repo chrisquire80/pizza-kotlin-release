@@ -1,0 +1,1149 @@
+package app.pizza.coach
+
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import app.pizza.engine.PizzaMath
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.round
+
+class PizzaViewModel(app: Application) : AndroidViewModel(app) {
+    private val store = PizzaStore(app)
+    private val main = Handler(Looper.getMainLooper())
+    var ui by mutableStateOf(AppUi())
+        private set
+    var tab by mutableStateOf(Tab.IMPASTO)
+    var toast by mutableStateOf<String?>(null)
+    var showChangelog by mutableStateOf(false)
+    var askPreset by mutableStateOf(false)
+    var update by mutableStateOf<UpdateUi?>(null)
+    var timer by mutableStateOf(TimerUi())
+    var weighed by mutableStateOf(setOf<String>())
+    var draft by mutableStateOf(DiaryDraft())
+    var notice by mutableStateOf("")
+    var noticeScope by mutableStateOf("")
+    private var linkToast = false
+
+    init {
+        store.load()
+        TimerNotifier.setWatchOnly(app, store.state.optBoolean("watchOnly", TimerNotifier.isWatchOnly(app)))
+        TimerRearm.rearm(app)
+        FridayReminderScheduler.rescheduleIfEnabled(app)
+        NativeEvents.setListener { fn, json -> main.post { onNative(fn, json) } }
+        UpdateChecker.checkAsync(app)
+        val meta = app.getSharedPreferences("pizza_kotlin_meta", Context.MODE_PRIVATE)
+        if (meta.getString("seen", "") != APP_VER) showChangelog = true
+        publish()
+    }
+
+    fun consumeToast() { toast = null }
+
+    fun dismissChangelog() {
+        getApplication<Application>().getSharedPreferences("pizza_kotlin_meta", Context.MODE_PRIVATE)
+            .edit().putString("seen", APP_VER).apply()
+        showChangelog = false
+    }
+
+    fun openChangelog() { showChangelog = true }
+
+    fun applyIncomingUrl(query: String?) {
+        if (query.isNullOrBlank()) return
+        if (store.applyLink(query)) {
+            tab = Tab.IMPASTO
+            linkToast = true
+            toast = "Ricetta caricata dal link!"
+            publish()
+        }
+    }
+
+    fun tick() {
+        val changed = store.completeExtraTimers()
+        if (changed) toast = store.lastTimerToast
+        readNativeTimer()
+        publish()
+    }
+
+    fun selectTab(t: Tab) {
+        tab = t
+        notice = ""
+        noticeScope = ""
+        haptic("tick")
+    }
+
+    fun setStyle(style: String) {
+        store.setStyle(style)
+        haptic("click")
+        publish()
+    }
+
+    fun applyPreset(id: String) {
+        store.applyPreset(id)
+        haptic("click")
+        publish()
+    }
+
+    fun step(field: String, delta: Double) {
+        store.step(field, delta)
+        haptic("tick")
+        publish()
+    }
+
+    fun setYeast(mode: String) { store.state.put("yeastMode", mode); store.save(); haptic("tick"); publish() }
+    fun setMixer(on: Boolean) { store.state.put("mixer", on); store.save(); haptic("tick"); publish() }
+    fun setRescueType(type: String) {
+        store.state.put("rescueType", type)
+        store.state.put("rescueG", if (type == "salt") 3 else 30)
+        store.save(); haptic("tick"); publish()
+    }
+    fun setFlour(id: String) { store.setFlour(id); publish() }
+    fun setTopping(id: String) { store.state.put("nutrTopping", id); store.save(); publish() }
+    fun setCompare(id: String) { store.state.put("comparePresetId", id); store.save(); publish() }
+    fun setBakeAt(value: String) { store.state.put("bakeAt", value); store.save(); publish() }
+    fun setTemp(key: String, value: String) {
+        val log = store.state.optJSONObject("tempLog") ?: JSONObject().also { store.state.put("tempLog", it) }
+        log.put(key, value)
+        store.save()
+    }
+    fun toggleWeigh(key: String) {
+        weighed = if (key in weighed) weighed - key else weighed + key
+        haptic("click")
+    }
+    fun toggleStep(id: String) {
+        val done = store.state.optJSONObject("doneSteps") ?: JSONObject().also { store.state.put("doneSteps", it) }
+        if (done.optBoolean(id)) done.remove(id) else done.put(id, true)
+        store.save(); haptic("click"); publish()
+    }
+    fun resetSteps() { store.state.put("doneSteps", JSONObject()); store.save(); publish() }
+    fun applyGf() {
+        val msg = store.applyGf() ?: return
+        toast = msg
+        haptic("click")
+        publish()
+    }
+    fun savePreset(name: String) {
+        val clean = name.trim().take(28)
+        if (clean.isEmpty()) return
+        store.savePreset(clean)
+        toast = "⭐ Preset «$clean» salvato!"
+        haptic("click")
+        askPreset = false
+        publish()
+    }
+    fun deletePreset(id: String) { store.deletePreset(id); haptic("tick"); publish() }
+    fun loadPreset(id: String) {
+        val name = store.loadPreset(id) ?: return
+        toast = "Caricato preset «$name»"
+        haptic("click")
+        publish()
+    }
+    fun shopQty(id: String, delta: Int) { store.shopQty(id, delta); haptic("tick"); publish() }
+    fun shopCheck(name: String) { store.shopCheck(name); haptic("tick"); publish() }
+    fun shopClear() { store.state.put("shopChecked", JSONObject()); store.save(); publish() }
+    fun copyShop() {
+        val txt = store.shopText()
+        copy(txt)
+        toast = "Lista spesa copiata!"
+        notice = "Lista copiata negli appunti!"
+        noticeScope = ""
+    }
+    fun shopTelegram() { telegram(store.shopText(), "shop") }
+    fun copyMacros() { copy(store.macroText()); toast = "Macro copiati!" }
+    fun shareRecipe() { store.shareRecipe(getApplication()) ; haptic("click") }
+    fun scheduleAlarms() {
+        store.scheduleAlarms()
+        toast = "Notifiche Timeline attive!"
+        notice = "Notifiche Android programmate per tutti gli step futuri!"
+        noticeScope = ""
+        haptic("click")
+    }
+    fun startTimer(sec: Int, label: String) {
+        store.startTimer(sec, label)
+        haptic("click")
+        readNativeTimer()
+    }
+    fun adjustTimer(delta: Int) { TimerNotifier.adjust(getApplication(), delta); haptic("tick"); readNativeTimer() }
+    fun stopTimer() { TimerNotifier.stop(getApplication()); haptic("tick"); readNativeTimer(); publish() }
+    fun toggleWatch() {
+        val on = !store.state.optBoolean("watchOnly")
+        store.state.put("watchOnly", on)
+        TimerNotifier.setWatchOnly(getApplication(), on)
+        store.save(); haptic("tick"); readNativeTimer(); publish()
+    }
+    fun toggleKeepScreen() {
+        store.state.put("keepScreenOn", !store.state.optBoolean("keepScreenOn"))
+        store.save(); haptic("tick"); publish()
+    }
+    fun setTheme(value: String) { store.state.put("theme", value); store.save(); publish() }
+    fun setScale(value: String) { store.state.put("textScale", value); store.save(); publish() }
+    fun toggleContrast() {
+        store.state.put("highContrast", !store.state.optBoolean("highContrast"))
+        store.save(); publish()
+    }
+    fun toggleIsland() {
+        val st = JSONObject(IslandOverlay.statusJson(getApplication()))
+        val on = st.optBoolean("enabled") && st.optBoolean("permitted")
+        IslandOverlay.setEnabled(getApplication(), !on)
+        publish()
+    }
+    fun fridayStatus(): FridayUi = FridayUi.from(getApplication())
+    fun toggleFriday() {
+        val cur = fridayStatus()
+        FridayReminderScheduler.configure(getApplication(), !cur.enabled, cur.hour, 0)
+        toast = if (!cur.enabled) "Promemoria ogni venerdì alle ${"%02d".format(cur.hour)}:00" else "Promemoria venerdì spento"
+        haptic("click")
+        publish()
+    }
+    fun shiftFriday(delta: Int) {
+        val cur = fridayStatus()
+        val hour = (cur.hour + delta).coerceIn(8, 22)
+        FridayReminderScheduler.configure(getApplication(), true, hour, 0)
+        toast = "Promemoria ogni venerdì alle ${"%02d".format(hour)}:00"
+        haptic("click")
+        publish()
+    }
+    fun islandStatus(): IslandUi {
+        val o = JSONObject(IslandOverlay.statusJson(getApplication()))
+        return IslandUi(o.optBoolean("enabled"), o.optBoolean("permitted"))
+    }
+    fun telegramStatus(): TelegramUi {
+        val o = JSONObject(TelegramDirect.statusJson(getApplication()))
+        return TelegramUi(o.optBoolean("configured"), o.optBoolean("hasToken"), o.optString("chatId"))
+    }
+    fun saveTelegram(token: String, chat: String) {
+        val raw = TelegramDirect.saveConfig(getApplication(), token, chat, true)
+        val o = JSONObject(raw)
+        notice = if (o.optBoolean("ok")) "Credenziali salvate sul telefono." else o.optString("error", "Errore")
+        noticeScope = "telegram"
+        publish()
+    }
+    fun detectTelegram(token: String) { TelegramDirect.detectChatIdAsync(getApplication(), token) }
+    fun testTelegram() { TelegramDirect.sendAsync(getApplication(), "🍕 <b>Pizza</b> · Invio diretto attivo!", "test") }
+    fun clearTelegram() {
+        TelegramDirect.clearConfig(getApplication())
+        notice = "Credenziali rimosse."
+        noticeScope = "telegram"
+        publish()
+    }
+    fun exportBackup() { store.exportBackup(getApplication()) }
+    fun importBackup(text: String) {
+        val ok = store.importBackup(text)
+        notice = if (ok) "Backup ripristinato con successo!" else "File JSON non valido."
+        noticeScope = "backup"
+        if (ok) TimerNotifier.setWatchOnly(getApplication(), store.state.optBoolean("watchOnly"))
+        publish()
+    }
+    fun checkUpdate() {
+        notice = "Controllo aggiornamenti…"
+        noticeScope = "update"
+        UpdateChecker.checkAsync(getApplication())
+        publish()
+    }
+    fun installUpdate() {
+        val url = update?.apkUrl ?: return
+        UpdateChecker.downloadAndInstall(getApplication(), url)
+    }
+    fun addMulti(sec: Int, label: String) {
+        store.addMulti(sec, label)
+        toast = "⏱ Timer «$label» avviato!"
+        haptic("click")
+        publish()
+    }
+    fun deleteMulti(id: String) { store.deleteMulti(id); publish() }
+    fun setQuery(q: String) { store.state.put("diaryQuery", q); publish() }
+    fun setDiaryFilter(f: String) { store.state.put("diaryFilter", f); store.save(); haptic("tick"); publish() }
+    fun updateDraft(d: DiaryDraft) { draft = d }
+    fun saveDiary() {
+        store.saveDiary(draft)
+        draft = DiaryDraft()
+        toast = "Pizzata salvata nel diario!"
+        notice = "Pizzata salvata nel diario!"
+        noticeScope = ""
+        haptic("heavy")
+        publish()
+    }
+    fun deleteDiary(index: Int) { store.deleteDiary(index); publish() }
+    fun repeatDiary(index: Int) {
+        if (store.repeatDiary(index)) {
+            tab = Tab.IMPASTO
+            haptic("click")
+            publish()
+        }
+    }
+    fun shareCard(index: Int) { store.shareCard(getApplication(), index); haptic("click") }
+    fun diaryTelegram(index: Int) {
+        val msg = store.diaryMessage(index) ?: return
+        telegram(msg, "diary")
+    }
+    fun setPhoto(dataUrl: String) { draft = draft.copy(photo = dataUrl) }
+
+    private fun telegram(text: String, kind: String) {
+        val st = telegramStatus()
+        if (!st.configured) {
+            notice = "Configura Telegram Diretto in Altro."
+            noticeScope = ""
+            toast = notice
+            publish()
+            return
+        }
+        TelegramDirect.sendAsync(getApplication(), text, kind)
+    }
+
+    private fun copy(text: String) {
+        val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("pizza", text))
+    }
+
+    private fun onNative(fn: String, json: String) {
+        val o = try { JSONObject(json) } catch (_: Exception) { return }
+        if (fn == "pizzaTelegramResult") {
+            val text = when {
+                o.optBoolean("ok") && o.optString("action") == "detect" -> "Chat ID rilevato: ${o.optString("chatId")}"
+                o.optBoolean("ok") -> "Inviato su Telegram!"
+                else -> o.optString("error", "Errore Telegram.")
+            }
+            notice = text
+            noticeScope = "telegram"
+            toast = text
+            publish()
+        } else if (fn == "pizzaUpdateResult") {
+            val has = o.optBoolean("hasUpdate") && o.optString("apkUrl").isNotBlank()
+            update = if (has) UpdateUi(o.optString("latest"), o.optString("apkUrl")) else null
+            if (noticeScope == "update") {
+                notice = if (has) "Nuova versione APK ${o.optString("latest")} disponibile!"
+                else "Sei già all'ultima versione (APK ${BuildConfig.VERSION_NAME} · Web $APP_VER)."
+                toast = notice
+            }
+            publish()
+        }
+    }
+
+    private fun readNativeTimer() {
+        val o = try { JSONObject(TimerNotifier.stateJson(getApplication())) } catch (_: Exception) { JSONObject() }
+        val running = o.optBoolean("running")
+        val endAt = o.optLong("endAt")
+        val total = o.optInt("totalSec", 80).coerceAtLeast(1)
+        val left = if (running) max(0, ceil((endAt - System.currentTimeMillis()) / 1000.0).toInt()) else 0
+        timer = TimerUi(running && left > 0, left, total, o.optString("label", "Timer"), store.state.optBoolean("watchOnly"))
+    }
+
+    private fun publish() {
+        store.syncDerivedWeights()
+        ui = store.snapshot()
+        readNativeTimer()
+        if (linkToast) linkToast = false
+    }
+
+    private fun haptic(kind: String) {
+        try {
+            val app = getApplication<Application>()
+            val vib = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                (app.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager).defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                app.getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator
+            }
+            if (!vib.hasVibrator()) return
+            val effect = when (kind) {
+                "heavy" -> android.os.VibrationEffect.EFFECT_DOUBLE_CLICK
+                "click" -> android.os.VibrationEffect.EFFECT_CLICK
+                else -> android.os.VibrationEffect.EFFECT_TICK
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 29) vib.vibrate(android.os.VibrationEffect.createPredefined(effect))
+            else vib.vibrate(android.os.VibrationEffect.createOneShot(if (kind == "heavy") 30 else 14, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+        } catch (_: Exception) {}
+    }
+}
+
+enum class Tab(val label: String) { IMPASTO("Impasto"), TIMELINE("Timeline"), SPESA("Spesa"), DIARIO("Diario"), ALTRO("Altro") }
+
+data class TimerUi(val running: Boolean = false, val leftSec: Int = 0, val totalSec: Int = 80, val label: String = "Timer", val watchOnly: Boolean = false)
+data class UpdateUi(val latest: String, val apkUrl: String)
+data class IslandUi(val enabled: Boolean, val permitted: Boolean)
+data class TelegramUi(val configured: Boolean, val hasToken: Boolean, val chatId: String)
+data class FridayUi(val enabled: Boolean, val hour: Int, val minute: Int) {
+    companion object {
+        fun from(ctx: Context): FridayUi {
+            val o = JSONObject(FridayReminderScheduler.statusJson(ctx))
+            return FridayUi(o.optBoolean("enabled"), o.optInt("hour", 18), o.optInt("minute", 0))
+        }
+    }
+}
+data class DiaryDraft(val title: String = "", val rating: Int = 5, val crust: Int = 5, val bake: Int = 5, val digest: Int = 5, val note: String = "", val photo: String = "")
+
+data class AppUi(
+    val style: String = "napoletana",
+    val presetId: String = "stg24",
+    val flour1Id: String = "caputo_pizzeria",
+    val yeastMode: String = "lbf",
+    val yeastCode: String = "LBF",
+    val yeastName: String = "Fresco",
+    val yeastG: Double = 0.0,
+    val yeastAlt: String = "",
+    val mixer: Boolean = true,
+    val flourC: Double = 21.0,
+    val targetC: Double = 24.0,
+    val bakeAt: String = "",
+    val done: Set<String> = emptySet(),
+    val theme: String = "auto",
+    val textScale: String = "normal",
+    val highContrast: Boolean = false,
+    val keepScreenOn: Boolean = false,
+    val watchOnly: Boolean = false,
+    val nutrTopping: String = "margherita",
+    val compareId: String = "gf24",
+    val rescueType: String = "water",
+    val rescueG: Double = 30.0,
+    val tegliaW: Int = 40,
+    val tegliaD: Int = 30,
+    val tegliaDensity: Double = 0.65,
+    val palaL: Int = 35,
+    val palaW: Int = 22,
+    val palaDensity: Double = 0.55,
+    val temp: Map<String, String> = emptyMap(),
+    val presetsCustom: List<Triple<String, String, Boolean>> = emptyList(),
+    val warnings: List<String> = emptyList(),
+    val flourWarn: String? = null,
+    val dough: PizzaMath.Dough = PizzaMath.calculateDough(),
+    val water: PizzaMath.WaterTemp = PizzaMath.calculateWaterTemp(),
+    val mixerSteps: List<PizzaMath.MixerStep> = emptyList(),
+    val nutrition: PizzaMath.Nutrition = PizzaMath.calculatePizzaNutrition(PizzaMath.calculateDough(), null, "margherita"),
+    val compareName: String = "",
+    val compareDough: PizzaMath.Dough = PizzaMath.calculateDough(),
+    val compareDiff: PizzaMath.DoughDiff = PizzaMath.compareDoughs(PizzaMath.calculateDough(), PizzaMath.calculateDough()),
+    val rescueSummary: String = "",
+    val rescueTotal: Int = 0,
+    val timeline: List<PizzaMath.TimelineStep> = emptyList(),
+    val shop: PizzaMath.ShoppingList = PizzaMath.ShoppingList(0, emptyList()),
+    val shopCounts: Map<String, Int> = emptyMap(),
+    val shopChecked: Set<String> = emptySet(),
+    val diary: List<DiaryRow> = emptyList(),
+    val diaryFilter: String = "all",
+    val diaryQuery: String = "",
+    val diaryVisible: List<Int> = emptyList(),
+    val extra: List<ExtraRow> = emptyList(),
+    val gfNote: String? = null,
+    val gfHydro: Double? = null,
+    val gfOil: Double? = null
+)
+
+data class DiaryRow(
+    val index: Int, val title: String, val dateLabel: String, val style: String, val rating: Int,
+    val crust: Int, val bake: Int, val digest: Int, val note: String, val photo: String,
+    val balls: Int, val ballWeight: Int, val hydration: Double, val totalHours: Double,
+    val taHours: Double, val tcHours: Double, val flour: Int, val water: Int, val salt: Double,
+    val freshYeastG: Double, val flourLabel: String, val bakeTempC: Int
+)
+data class ExtraRow(val id: String, val label: String, val remainSec: Int, val done: Boolean)
+
+class PizzaStore(private val ctx: Context) {
+    private val stateFile = File(ctx.filesDir, "pizza-state.json")
+    private val diaryFile = File(ctx.filesDir, "pizza-diary.json")
+    lateinit var state: JSONObject
+    private lateinit var diary: JSONArray
+    var lastTimerToast: String? = null
+
+    fun load() {
+        state = if (stateFile.exists()) overlay(defaultState(), JSONObject(stateFile.readText())) else defaultState()
+        diary = if (diaryFile.exists()) JSONArray(diaryFile.readText()) else JSONArray()
+        val rolled = rollBake()
+        if (rolled || !stateFile.exists()) save()
+        else syncWidget()
+    }
+
+    fun snapshot(): AppUi {
+        val recipe = recipe()
+        val input = recipe.toInput()
+        val d = PizzaMath.calculateDough(input)
+        val style = state.optString("style", "napoletana")
+        val ym = yeastMode()
+        val (code, name, grams) = yeast(d, ym)
+        val alt = when (ym) {
+            "lsa" -> "LBF ${fmt(d.freshYeastG)}g · LSI ${fmt(d.lsiYeastG)}g"
+            "lsi" -> "LBF ${fmt(d.freshYeastG)}g · LSA ${fmt(d.lsaYeastG)}g"
+            else -> "LSA ${fmt(d.lsaYeastG)}g · LSI ${fmt(d.lsiYeastG)}g"
+        }
+        val warns = PizzaMath.getDoughWarnings(recipe.hydration, recipe.saltPct, recipe.ambientC, style).values.toList()
+        val flourId = state.optString("flour1Id", "custom")
+        val flour = PizzaMath.FLOUR_CATALOG.find { it.id == flourId }
+        val wt = PizzaMath.calculateWaterTemp(state.optDouble("targetDoughC", 24.0), recipe.ambientC, state.optDouble("flourC", 21.0), state.optBoolean("mixer", true), waterG = d.water.toDouble())
+        val nutrId = state.optString("nutrTopping", "margherita")
+        val nutr = PizzaMath.calculatePizzaNutrition(d, flourId, nutrId)
+        val cmpId = state.optString("comparePresetId", "gf24")
+        val cmpPreset = PizzaMath.PRESETS.find { it.id == cmpId } ?: PizzaMath.PRESETS.first()
+        val dB = PizzaMath.scalePresetToDough(cmpPreset, d)
+        val rescue = PizzaMath.calculateDoughRescue(d, state.optString("rescueType", "water"), state.optDouble("rescueG", 30.0))
+        val bakeMs = parseBake(state.optString("bakeAt")) ?: (System.currentTimeMillis() + 86_400_000L)
+        val steps = PizzaMath.buildTimeline(d, bakeMs, recipe.preheatMin, flourId, recipe.bakeTempC, recipe.bakeSec)
+        val doneObj = state.optJSONObject("doneSteps") ?: JSONObject()
+        val done = buildSet { val it = doneObj.keys(); while (it.hasNext()) { val k = it.next(); if (doneObj.optBoolean(k)) add(k) } }
+        val counts = readCounts()
+        val checkedObj = state.optJSONObject("shopChecked") ?: JSONObject()
+        val checked = buildSet { val it = checkedObj.keys(); while (it.hasNext()) { val k = it.next(); if (checkedObj.optBoolean(k)) add(k) } }
+        val customs = readCustoms()
+        val rows = readDiary()
+        val filter = state.optString("diaryFilter", "all")
+        val query = state.optString("diaryQuery", "")
+        val visible = rows.filter { row ->
+            if (filter == "5" && row.rating < 5) return@filter false
+            if (filter == "4+" && row.rating < 4) return@filter false
+            if (filter == "teglia" && row.style != "teglia") return@filter false
+            if (filter == "napoletana" && row.style == "teglia") return@filter false
+            if (query.isNotBlank()) {
+                val hit = PizzaMath.filterDiaryEntries(listOf(PizzaMath.DiaryHit(row.title, row.flourLabel, row.note, row.dateLabel, plain(row.hydration))), query)
+                if (hit.isEmpty()) return@filter false
+            }
+            true
+        }.map { it.index }
+        val now = System.currentTimeMillis()
+        val extra = readExtra().map {
+            ExtraRow(it.id, it.label, max(0, ceil((it.endAt - now) / 1000.0).toInt()), it.done || it.endAt <= now)
+        }
+        val tempObj = state.optJSONObject("tempLog") ?: JSONObject()
+        val temp = mapOf(
+            "mixAmb" to tempObj.optString("mixAmb"),
+            "mixClose" to tempObj.optString("mixClose"),
+            "ballAmb" to tempObj.optString("ballAmb"),
+            "ovenC" to tempObj.optString("ovenC")
+        )
+        return AppUi(
+            style = style,
+            presetId = state.optString("presetId", "stg24"),
+            flour1Id = flourId,
+            yeastMode = ym,
+            yeastCode = code,
+            yeastName = name,
+            yeastG = grams,
+            yeastAlt = alt,
+            mixer = state.optBoolean("mixer", true),
+            flourC = state.optDouble("flourC", 21.0),
+            targetC = state.optDouble("targetDoughC", 24.0),
+            bakeAt = state.optString("bakeAt"),
+            done = done,
+            theme = state.optString("theme", "auto"),
+            textScale = state.optString("textScale", "normal"),
+            highContrast = state.optBoolean("highContrast"),
+            keepScreenOn = state.optBoolean("keepScreenOn"),
+            watchOnly = state.optBoolean("watchOnly"),
+            nutrTopping = nutr.toppingId,
+            compareId = cmpPreset.id,
+            rescueType = state.optString("rescueType", "water"),
+            rescueG = state.optDouble("rescueG", 30.0),
+            tegliaW = state.optInt("tegliaW", 40),
+            tegliaD = state.optInt("tegliaD", 30),
+            tegliaDensity = state.optDouble("tegliaDensity", 0.65),
+            palaL = state.optInt("palaL", 35),
+            palaW = state.optInt("palaW", 22),
+            palaDensity = state.optDouble("palaDensity", 0.55),
+            temp = temp,
+            presetsCustom = customs.map { Triple(it.id, it.name, it.id == state.optString("presetId")) },
+            warnings = warns,
+            flourWarn = PizzaMath.checkFlourFit(flourId, d),
+            dough = d,
+            water = wt,
+            mixerSteps = PizzaMath.buildMixerSteps(d, wt, state.optBoolean("mixer", true), ym),
+            nutrition = nutr,
+            compareName = cmpPreset.name,
+            compareDough = dB,
+            compareDiff = PizzaMath.compareDoughs(d, dB),
+            rescueSummary = rescue.summary,
+            rescueTotal = rescue.newTotal,
+            timeline = steps,
+            shop = PizzaMath.calculateShoppingList(counts),
+            shopCounts = counts,
+            shopChecked = checked,
+            diary = rows,
+            diaryFilter = filter,
+            diaryQuery = query,
+            diaryVisible = visible,
+            extra = extra,
+            gfNote = if (flour?.glutenFree == true) flour.notes else null,
+            gfHydro = flour?.recHydro,
+            gfOil = flour?.oilRec
+        )
+    }
+
+    fun save() {
+        syncDerivedWeights()
+        state.remove("tab")
+        stateFile.writeText(state.toString())
+        diaryFile.writeText(diary.toString())
+        syncWidget()
+        ExtraTimerScheduler.sync(ctx, state.optJSONArray("extraTimers"))
+    }
+
+    fun syncDerivedWeights() {
+        val recipe = recipeObj()
+        when (state.optString("style")) {
+            "teglia" -> recipe.put("ballWeight", PizzaMath.calculateTegliaWeight(state.optDouble("tegliaW", 40.0), state.optDouble("tegliaD", 30.0), state.optDouble("tegliaDensity", 0.65)))
+            "pala" -> recipe.put("ballWeight", PizzaMath.calculatePalaWeight(state.optDouble("palaL", 35.0), state.optDouble("palaW", 22.0), state.optDouble("palaDensity", 0.55)))
+        }
+    }
+
+    fun setStyle(style: String) {
+        state.put("style", style)
+        val recipe = recipeObj()
+        when (style) {
+            "teglia" -> {
+                recipe.put("balls", min(recipe.optInt("balls", 1), 2))
+                recipe.put("hydration", max(75.0, recipe.optDouble("hydration", 80.0)))
+                if (recipe.optDouble("oilPct", 0.0) == 0.0) recipe.put("oilPct", 2.5)
+            }
+            "pala" -> {
+                recipe.put("balls", min(recipe.optInt("balls", 2), 3))
+                recipe.put("hydration", max(76.0, recipe.optDouble("hydration", 78.0)))
+                if (recipe.optDouble("oilPct", 0.0) == 0.0) recipe.put("oilPct", 2.0)
+            }
+            else -> {
+                val p = PizzaMath.PRESETS.find { it.id == state.optString("presetId") } ?: PizzaMath.PRESETS.first()
+                state.put("recipe", presetJson(p))
+                p.flour1Id?.let { state.put("flour1Id", it) }
+            }
+        }
+        save()
+    }
+
+    fun applyPreset(id: String) {
+        val p = PizzaMath.PRESETS.find { it.id == id } ?: return
+        state.put("presetId", id)
+        p.flour1Id?.let { state.put("flour1Id", it) }
+        state.put("recipe", presetJson(p))
+        save()
+    }
+
+    fun step(field: String, delta: Double) {
+        fun r1(v: Double) = round(v * 10) / 10.0
+        fun r2(v: Double) = round(v * 100) / 100.0
+        when (field) {
+            "_flourC" -> state.put("flourC", r1((state.optDouble("flourC", 21.0) + delta).coerceIn(12.0, 35.0)))
+            "_targetC" -> state.put("targetDoughC", r1((state.optDouble("targetDoughC", 24.0) + delta).coerceIn(20.0, 27.0)))
+            "_tegliaW" -> state.put("tegliaW", (state.optDouble("tegliaW", 40.0) + delta).toInt().coerceIn(18, 60))
+            "_tegliaD" -> state.put("tegliaD", (state.optDouble("tegliaD", 30.0) + delta).toInt().coerceIn(18, 60))
+            "_tegliaDens" -> state.put("tegliaDensity", r2((state.optDouble("tegliaDensity", 0.65) + delta).coerceIn(0.45, 0.9)))
+            "_palaL" -> state.put("palaL", (state.optDouble("palaL", 35.0) + delta).toInt().coerceIn(22, 60))
+            "_palaW" -> state.put("palaW", (state.optDouble("palaW", 22.0) + delta).toInt().coerceIn(15, 38))
+            "_palaDens" -> state.put("palaDensity", r2((state.optDouble("palaDensity", 0.55) + delta).coerceIn(0.4, 0.8)))
+            "_rescueG" -> state.put("rescueG", r1((state.optDouble("rescueG", 30.0) + delta).coerceIn(0.0, 1000.0)))
+            else -> {
+                val recipe = recipeObj()
+                recipe.put(field, r1(recipe.optDouble(field, 0.0) + delta))
+            }
+        }
+        save()
+    }
+
+    fun setFlour(id: String) {
+        state.put("flour1Id", id)
+        val fl = PizzaMath.FLOUR_CATALOG.find { it.id == id }
+        if (fl != null) {
+            val recipe = recipeObj()
+            recipe.put("flour1Name", fl.name)
+            recipe.put("flour1W", fl.w)
+        }
+        save()
+    }
+
+    fun applyGf(): String? {
+        val fl = PizzaMath.FLOUR_CATALOG.find { it.id == state.optString("flour1Id") } ?: return null
+        val hydro = fl.recHydro
+        val oil = fl.oilRec
+        if (!fl.glutenFree || hydro == null || oil == null) return null
+        val recipe = recipeObj()
+        recipe.put("hydration", hydro)
+        recipe.put("oilPct", oil)
+        recipe.put("flour1Pct", 100)
+        save()
+        return "Impostati ${fmt(hydro)}% idro + ${fmt(oil)}% olio per ${fl.name}"
+    }
+
+    fun savePreset(name: String) {
+        val arr = state.optJSONArray("customPresets") ?: JSONArray().also { state.put("customPresets", it) }
+        val id = "cp-${System.currentTimeMillis()}"
+        val item = JSONObject()
+            .put("id", id).put("name", name).put("style", state.optString("style"))
+            .put("flour1Id", state.optString("flour1Id"))
+            .put("recipe", JSONObject(recipeObj().toString()))
+        val next = JSONArray().put(item)
+        for (i in 0 until min(11, arr.length())) next.put(arr.get(i))
+        state.put("customPresets", next)
+        state.put("presetId", id)
+        save()
+    }
+
+    fun deletePreset(id: String) {
+        val arr = state.optJSONArray("customPresets") ?: return
+        val next = JSONArray()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("id") != id) next.put(o)
+        }
+        state.put("customPresets", next)
+        save()
+    }
+
+    fun loadPreset(id: String): String? {
+        val arr = state.optJSONArray("customPresets") ?: return null
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("id") != id) continue
+            state.put("presetId", id)
+            state.put("style", o.optString("style", "napoletana"))
+            if (o.optString("flour1Id").isNotBlank()) state.put("flour1Id", o.optString("flour1Id"))
+            o.optJSONObject("recipe")?.let { state.put("recipe", JSONObject(it.toString())) }
+            save()
+            return o.optString("name")
+        }
+        return null
+    }
+
+    fun shopQty(id: String, delta: Int) {
+        val counts = state.optJSONObject("shopCounts") ?: JSONObject().also { state.put("shopCounts", it) }
+        counts.put(id, max(0, counts.optInt(id) + delta))
+        save()
+    }
+
+    fun shopCheck(name: String) {
+        val o = state.optJSONObject("shopChecked") ?: JSONObject().also { state.put("shopChecked", it) }
+        if (o.optBoolean(name)) o.remove(name) else o.put(name, true)
+        save()
+    }
+
+    fun shopText(): String {
+        val res = PizzaMath.calculateShoppingList(readCounts())
+        return "🍕 Lista spesa (${res.totalPizzas} pizze):\n" + res.items.joinToString("\n") { "• ${it.name}: ${it.qty} ${it.unit}" }
+    }
+
+    fun macroText(): String {
+        val ui = snapshot()
+        val n = ui.nutrition
+        return "Pizza ${n.toppingLabel}: ${n.perPizza.kcal} kcal (Carbo ${n.perPizza.carbs}g · Prot ${n.perPizza.protein}g · Grassi ${n.perPizza.fat}g)"
+    }
+
+    fun shareRecipe(context: Context) {
+        val recipe = recipe()
+        val q = PizzaMath.encodeRecipeParams(
+            state.optString("style"), recipe.toInput(), state.optString("flour1Id", "custom"), yeastMode(),
+            state.optDouble("tegliaW", 40.0), state.optDouble("tegliaD", 30.0), state.optDouble("tegliaDensity", 0.65)
+        )
+        val url = "https://chrisquire80.github.io/pizza/$q"
+        val styleLbl = if (state.optString("style") == "teglia") "Teglia" else "Napoletana"
+        val text = "Ricetta Pizza ($styleLbl · ${fmt(recipe.hydration)}% idro): $url"
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).putExtra(Intent.EXTRA_SUBJECT, "Ricetta Pizza")
+        context.startActivity(Intent.createChooser(send, "Condividi ricetta").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    fun scheduleAlarms() {
+        val ui = snapshot()
+        val arr = JSONArray()
+        for (st in ui.timeline) {
+            arr.put(JSONObject().put("atMs", st.atMs).put("title", st.title).put("detail", st.detail).put("id", st.id))
+        }
+        StepReminderScheduler.scheduleAll(ctx, arr.toString())
+    }
+
+    fun startTimer(sec: Int, label: String) {
+        val s = max(10, sec)
+        val end = System.currentTimeMillis() + s * 1000L
+        TimerNotifier.start(ctx, end, s, label, state.optString("soundMode", "tapping"), state.optDouble("soundVol", 0.9).toFloat())
+        syncWidget()
+    }
+
+    fun addMulti(sec: Int, label: String) {
+        val arr = state.optJSONArray("extraTimers") ?: JSONArray().also { state.put("extraTimers", it) }
+        arr.put(JSONObject()
+            .put("id", "mt-${System.currentTimeMillis()}")
+            .put("label", label)
+            .put("endAt", System.currentTimeMillis() + max(10, sec) * 1000L)
+            .put("done", false))
+        save()
+    }
+
+    fun deleteMulti(id: String) {
+        val arr = state.optJSONArray("extraTimers") ?: return
+        val next = JSONArray()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("id") != id) next.put(o)
+        }
+        state.put("extraTimers", next)
+        save()
+    }
+
+    fun completeExtraTimers(): Boolean {
+        val arr = state.optJSONArray("extraTimers") ?: return false
+        var changed = false
+        lastTimerToast = null
+        val now = System.currentTimeMillis()
+        for (i in 0 until arr.length()) {
+            val t = arr.optJSONObject(i) ?: continue
+            if (!t.optBoolean("done") && t.optLong("endAt") <= now) {
+                t.put("done", true)
+                changed = true
+                lastTimerToast = "⏱ Timer «${t.optString("label")}» completato!"
+            }
+        }
+        if (changed) save()
+        return changed
+    }
+
+    fun saveDiary(draft: DiaryDraft) {
+        val d = PizzaMath.calculateDough(recipe().toInput())
+        val now = Calendar.getInstance()
+        val iso = SimpleDateFormat("yyyy-MM-dd", Locale.ITALY).format(now.time)
+        val label = SimpleDateFormat("d MMMM yyyy", Locale.ITALY).format(now.time)
+        val presetName = PizzaMath.PRESETS.find { it.id == state.optString("presetId") }?.name ?: "Napoletana"
+        val title = draft.title.trim().ifBlank { if (state.optString("style") == "teglia") "Teglia Romana" else presetName }
+        val row = JSONObject()
+            .put("id", "p-${System.currentTimeMillis()}")
+            .put("dateIso", iso).put("dateLabel", label).put("title", title)
+            .put("style", state.optString("style")).put("rating", draft.rating)
+            .put("crust", draft.crust).put("bake", draft.bake).put("digest", draft.digest)
+            .put("note", draft.note.trim()).put("photo", draft.photo)
+            .put("balls", d.balls).put("ballWeight", d.ballWeight).put("hydration", d.hydration)
+            .put("totalHours", d.totalHours).put("taHours", d.taHours).put("tcHours", d.tcHours)
+            .put("flour", d.flour).put("water", d.water).put("salt", d.salt).put("freshYeastG", d.freshYeastG)
+            .put("bakeTempC", recipe().bakeTempC)
+            .put("flourLabel", "${d.blend.f1Name} W${d.blend.avgW}")
+            .put("recipeSnapshot", JSONObject(recipeObj().toString()))
+        val next = JSONArray().put(row)
+        for (i in 0 until diary.length()) next.put(diary.get(i))
+        diary = next
+        save()
+    }
+
+    fun deleteDiary(index: Int) {
+        if (index !in 0 until diary.length()) return
+        diary.remove(index)
+        save()
+    }
+
+    fun repeatDiary(index: Int): Boolean {
+        val row = diary.optJSONObject(index) ?: return false
+        val snap = row.optJSONObject("recipeSnapshot") ?: return false
+        val recipe = recipeObj()
+        val it = snap.keys()
+        while (it.hasNext()) {
+            val k = it.next()
+            recipe.put(k, snap.get(k))
+        }
+        row.optString("style").takeIf { it.isNotBlank() }?.let { state.put("style", it) }
+        save()
+        return true
+    }
+
+    fun diaryMessage(index: Int): String? {
+        val it = diary.optJSONObject(index) ?: return null
+        val note = it.optString("note")
+        return "🍕 <b>${escape(it.optString("title"))}</b> (${escape(it.optString("dateLabel"))})\n" +
+            "💧 ${fmt(it.optDouble("hydration"))}% idro · ⏱ ${fmt(it.optDouble("totalHours"))}h (${fmt(it.optDouble("taHours"))}h TA / ${fmt(it.optDouble("tcHours"))}h frigo)\n" +
+            "🥣 ${it.optInt("balls")}×${it.optInt("ballWeight")}g · Farina ${it.optInt("flour")}g · Acqua ${it.optInt("water")}g · LDB ${fmt(it.optDouble("freshYeastG"))}g\n" +
+            "⭐ Voto: ${it.optInt("rating")}/5" + if (note.isNotBlank()) "\n📝 ${escape(note)}" else ""
+    }
+
+    fun shareCard(context: Context, index: Int) {
+        val row = readDiary().find { it.index == index } ?: return
+        val card = PizzaMath.preparePizzaShareCardData(
+            row.title, null, row.dateLabel, row.balls, row.ballWeight, row.hydration, row.totalHours,
+            row.taHours, row.tcHours, row.flour, row.water, row.salt, row.freshYeastG, row.bakeTempC,
+            row.flourLabel, row.rating, row.note, APP_VER
+        )
+        val photo = decodeDataUrl(row.photo)
+        val png = ShareCard.render(card, photo)
+        shareBytes(context, card.fileName, "image/png", png)
+    }
+
+    fun exportBackup(context: Context) {
+        val payload = JSONObject()
+            .put("version", APP_VER)
+            .put("exportedAt", java.time.Instant.now().toString())
+            .put("state", JSONObject(state.toString()))
+            .put("diary", JSONArray(diary.toString()))
+        val name = "pizza-backup-${java.time.LocalDate.now()}.json"
+        shareBytes(context, name, "application/json", payload.toString(2).toByteArray(Charsets.UTF_8))
+    }
+
+    fun importBackup(text: String): Boolean {
+        return try {
+            val parsed = JSONObject(text)
+            if (parsed.has("state")) state = overlay(defaultState(), parsed.getJSONObject("state"))
+            if (parsed.optJSONArray("diary") != null) diary = parsed.getJSONArray("diary")
+            rollBake()
+            save()
+            true
+        } catch (_: Exception) { false }
+    }
+
+    fun applyLink(query: String): Boolean {
+        val link = PizzaMath.decodeRecipeParams(query)
+        if (!link.found) return false
+        state.put("style", link.style)
+        state.put("flour1Id", link.flour1Id)
+        state.put("yeastMode", link.yeastMode)
+        val recipe = recipeObj()
+        val r = link.recipe
+        recipe.put("balls", r.balls).put("ballWeight", r.ballWeight).put("hydration", r.hydration)
+            .put("saltPct", r.saltPct).put("oilPct", r.oilPct).put("taHours", r.taHours)
+            .put("tcHours", r.tcHours).put("ambientC", r.ambientC)
+            .put("prefType", when (r.prefType) {
+                PizzaMath.PrefType.BIGA -> "biga"
+                PizzaMath.PrefType.POOLISH -> "poolish"
+                else -> "direct"
+            })
+            .put("prefPct", r.prefPct).put("flour1Name", r.flour1Name).put("flour1W", r.flour1W)
+            .put("flour1Pct", r.flour1Pct)
+        if (link.style == "teglia") {
+            state.put("tegliaW", link.tegliaW).put("tegliaD", link.tegliaD).put("tegliaDensity", link.tegliaDensity)
+        }
+        save()
+        return true
+    }
+
+    private fun syncWidget() {
+        val ui = try { snapshot() } catch (_: Exception) { return }
+        val d = ui.dough
+        val styleLbl = when (ui.style) { "teglia" -> "Teglia"; "pala" -> "Pala"; else -> "Tonda" }
+        val title = "$styleLbl · ${plain(d.hydration)}% idro · ${d.balls}×${d.ballWeight}g"
+        var sub = "${d.flour}g farina · ${d.water}g acqua · ${plain(d.totalHours)}h"
+        val pending = JSONArray()
+        var next: PizzaMath.TimelineStep? = null
+        val now = System.currentTimeMillis()
+        for (st in ui.timeline) {
+            if (st.id in ui.done) continue
+            pending.put(JSONObject().put("atMs", st.atMs).put("title", st.title))
+            if (st.atMs > now && (next == null || st.atMs < next!!.atMs)) next = st
+        }
+        if (next != null) sub = "Prossimo: ${next.title} (${WidgetPlan.formatWhen(next.atMs)})"
+        PizzaWidgetProvider.savePlan(ctx, title, sub, pending.toString())
+    }
+
+    private fun recipe(): RecipeForm = RecipeForm.from(recipeObj())
+    private fun recipeObj(): JSONObject = state.optJSONObject("recipe") ?: JSONObject().also { state.put("recipe", it) }
+    private fun yeastMode(): String = when (val m = state.optString("yeastMode", "lbf")) {
+        "dry" -> "lsi"; "fresh" -> "lbf"; else -> m
+    }
+
+    private fun readCounts(): Map<String, Int> {
+        val o = state.optJSONObject("shopCounts") ?: return emptyMap()
+        val out = linkedMapOf<String, Int>()
+        val it = o.keys()
+        while (it.hasNext()) {
+            val k = it.next()
+            out[k] = o.optInt(k)
+        }
+        return out
+    }
+
+    private data class Custom(val id: String, val name: String)
+    private fun readCustoms(): List<Custom> {
+        val arr = state.optJSONArray("customPresets") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            Custom(o.optString("id"), o.optString("name"))
+        }
+    }
+
+    private data class Extra(val id: String, val label: String, val endAt: Long, val done: Boolean)
+    private fun readExtra(): List<Extra> {
+        val arr = state.optJSONArray("extraTimers") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            Extra(o.optString("id"), o.optString("label"), o.optLong("endAt"), o.optBoolean("done"))
+        }
+    }
+
+    private fun readDiary(): List<DiaryRow> = (0 until diary.length()).mapNotNull { i ->
+        val o = diary.optJSONObject(i) ?: return@mapNotNull null
+        DiaryRow(
+            i, o.optString("title", "Pizza"), o.optString("dateLabel"), o.optString("style"),
+            o.optInt("rating"), o.optInt("crust"), o.optInt("bake"), o.optInt("digest"),
+            o.optString("note"), o.optString("photo"), o.optInt("balls"), o.optInt("ballWeight"),
+            o.optDouble("hydration"), o.optDouble("totalHours"), o.optDouble("taHours"), o.optDouble("tcHours"),
+            o.optInt("flour"), o.optInt("water"), o.optDouble("salt"), o.optDouble("freshYeastG"),
+            o.optString("flourLabel"), o.optInt("bakeTempC", 450)
+        )
+    }
+
+    private fun rollBake(): Boolean {
+        val ms = parseBake(state.optString("bakeAt"))
+        val now = System.currentTimeMillis()
+        if (ms != null && ms > now) return false
+        val cal = Calendar.getInstance()
+        if (ms != null) cal.timeInMillis = ms else {
+            cal.timeInMillis = now + 86_400_000L
+            cal.set(Calendar.HOUR_OF_DAY, 20)
+            cal.set(Calendar.MINUTE, 30)
+            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+        }
+        while (cal.timeInMillis <= now) cal.add(Calendar.DAY_OF_YEAR, 1)
+        state.put("bakeAt", bakeFmt().format(cal.time))
+        state.put("doneSteps", JSONObject())
+        return true
+    }
+
+    companion object {
+        fun exists(ctx: Context) = File(ctx.filesDir, "pizza-state.json").exists()
+
+        fun importWebViewDump(ctx: Context, raw: String?) {
+            if (raw.isNullOrBlank() || raw == "null") return
+            try {
+                val value = JSONTokener(raw).nextValue()
+                val obj = when (value) {
+                    is String -> if (value.isBlank() || value == "null") return else JSONObject(value)
+                    is JSONObject -> value
+                    else -> return
+                }
+                val stateStr = if (obj.isNull("state")) null else obj.optString("state")
+                val diaryStr = if (obj.isNull("diary")) null else obj.optString("diary")
+                if (stateStr.isNullOrBlank() && diaryStr.isNullOrBlank()) return
+                val saved = if (!stateStr.isNullOrBlank()) JSONObject(stateStr) else JSONObject()
+                val diary = if (!diaryStr.isNullOrBlank()) JSONArray(diaryStr) else JSONArray()
+                val store = PizzaStore(ctx)
+                store.state = overlay(defaultState(), saved)
+                store.diary = diary
+                store.rollBake()
+                store.save()
+            } catch (_: Exception) {}
+        }
+
+        fun writeDefaults(ctx: Context) {
+            if (exists(ctx)) return
+            val store = PizzaStore(ctx)
+            store.state = defaultState()
+            store.diary = JSONArray()
+            store.rollBake()
+            store.save()
+        }
+
+        private fun defaultState(): JSONObject {
+            val preset = PizzaMath.PRESETS.first { it.id == "stg24" }
+            val bake = Calendar.getInstance().apply {
+                add(Calendar.DAY_OF_YEAR, 1)
+                set(Calendar.HOUR_OF_DAY, 20); set(Calendar.MINUTE, 30); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            }
+            return JSONObject()
+                .put("style", "napoletana")
+                .put("tegliaW", 40).put("tegliaD", 30).put("tegliaDensity", 0.65)
+                .put("palaL", 35).put("palaW", 22).put("palaDensity", 0.55)
+                .put("nutrTopping", "margherita").put("comparePresetId", "gf24")
+                .put("tempLog", JSONObject().put("mixAmb", "").put("mixClose", "").put("ballAmb", "").put("ovenC", ""))
+                .put("customPresets", JSONArray()).put("extraTimers", JSONArray())
+                .put("diaryQuery", "").put("textScale", "normal").put("highContrast", false)
+                .put("presetId", "stg24").put("flour1Id", "caputo_pizzeria")
+                .put("rescueType", "water").put("rescueG", 30).put("diaryFilter", "all")
+                .put("recipe", presetJson(preset))
+                .put("yeastMode", "lbf").put("mixer", true).put("flourC", 21).put("targetDoughC", 24)
+                .put("bakeAt", bakeFmt().format(bake.time))
+                .put("doneSteps", JSONObject())
+                .put("shopCounts", JSONObject().put("margherita", 2).put("diavola", 1).put("bufalina", 1))
+                .put("shopChecked", JSONObject())
+                .put("theme", "auto").put("watchOnly", false).put("soundMode", "tapping")
+                .put("soundVol", 0.9).put("keepScreenOn", false)
+        }
+
+        private fun presetJson(p: PizzaMath.Preset): JSONObject {
+            val i = p.input
+            return JSONObject()
+                .put("id", p.id).put("name", p.name).put("sub", p.sub)
+                .put("balls", i.balls).put("ballWeight", i.ballWeight).put("hydration", i.hydration)
+                .put("saltPct", i.saltPct).put("oilPct", i.oilPct).put("taHours", i.taHours)
+                .put("ambientC", i.ambientC).put("tcHours", i.tcHours)
+                .put("prefType", when (i.prefType) {
+                    PizzaMath.PrefType.BIGA -> "biga"
+                    PizzaMath.PrefType.POOLISH -> "poolish"
+                    else -> "direct"
+                })
+                .put("prefPct", if (i.prefType == PizzaMath.PrefType.DIRECT) 0 else i.prefPct)
+                .put("flour1Name", i.flour1Name).put("flour1W", i.flour1W).put("flour1Pct", i.flour1Pct)
+                .put("flour2Name", i.flour2Name).put("flour2W", i.flour2W)
+                .put("preheatMin", p.preheatMin).put("bakeTempC", p.bakeTempC).put("bakeSec", p.bakeSec)
+                .apply { if (p.flour1Id != null) put("flour1Id", p.flour1Id) }
+        }
+
+        private fun overlay(base: JSONObject, saved: JSONObject): JSONObject {
+            val out = JSONObject(base.toString())
+            val it = saved.keys()
+            while (it.hasNext()) {
+                val k = it.next()
+                if (k == "tab") continue
+                out.put(k, saved.get(k))
+            }
+            return out
+        }
+
+        private fun bakeFmt() = SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.ITALY)
+
+        private fun parseBake(raw: String?): Long? {
+            if (raw.isNullOrBlank()) return null
+            return try { bakeFmt().parse(raw)?.time } catch (_: Exception) { null }
+        }
+
+        private fun shareBytes(context: Context, name: String, mime: String, data: ByteArray) {
+            val safe = ExportNames.safeName(name)
+            val file = ExportFiles.writeCache(context, safe, data)
+            val uri = FileProvider.getUriForFile(context, "app.pizza.coach.files", file)
+            val send = Intent(Intent.ACTION_SEND)
+                .setType(ExportNames.safeMime(mime))
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            context.startActivity(Intent.createChooser(send, "Condividi").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+}
+
+data class RecipeForm(
+    val balls: Int, val ballWeight: Int, val hydration: Double, val saltPct: Double, val oilPct: Double,
+    val taHours: Double, val tcHours: Double, val ambientC: Double, val prefType: String, val prefPct: Double,
+    val flour1Name: String, val flour1W: Int, val flour1Pct: Int, val flour2Name: String, val flour2W: Int,
+    val preheatMin: Int, val bakeTempC: Int, val bakeSec: Int
+) {
+    fun toInput() = PizzaMath.DoughInput(
+        balls, ballWeight, hydration, saltPct, oilPct, taHours, tcHours, ambientC,
+        when (prefType) {
+            "biga" -> PizzaMath.PrefType.BIGA
+            "poolish" -> PizzaMath.PrefType.POOLISH
+            else -> PizzaMath.PrefType.DIRECT
+        },
+        if (prefType == "direct") 0.0 else prefPct,
+        flour1Name, flour1W, flour1Pct, flour2Name, flour2W
+    )
+
+    companion object {
+        fun from(o: JSONObject) = RecipeForm(
+            o.optInt("balls", 4), o.optInt("ballWeight", 260), o.optDouble("hydration", 63.0),
+            o.optDouble("saltPct", 2.8), o.optDouble("oilPct", 0.0), o.optDouble("taHours", 6.0),
+            o.optDouble("tcHours", 18.0), o.optDouble("ambientC", 21.0), o.optString("prefType", "direct"),
+            o.optDouble("prefPct", 0.0), o.optString("flour1Name", "Tipo 00"), o.optInt("flour1W", 280),
+            o.optInt("flour1Pct", 100), o.optString("flour2Name", "Tipo 1"), o.optInt("flour2W", 260),
+            o.optInt("preheatMin", 45), o.optInt("bakeTempC", 450), o.optInt("bakeSec", 80)
+        )
+    }
+}
+
+private fun yeast(d: PizzaMath.Dough, mode: String): Triple<String, String, Double> = when (mode) {
+    "lsa" -> Triple("LSA", "Secco attivo", d.lsaYeastG)
+    "lsi" -> Triple("LSI", "Secco istantaneo", d.lsiYeastG)
+    else -> Triple("LBF", "Fresco", d.freshYeastG)
+}
+
+fun plain(v: Double): String = java.math.BigDecimal.valueOf(v).stripTrailingZeros().toPlainString()
+fun fmt(v: Double): String = plain(v).replace('.', ',')
+
+private fun escape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
