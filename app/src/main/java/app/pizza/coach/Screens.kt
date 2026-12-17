@@ -238,15 +238,6 @@ fun ImpastoScreen(vm: PizzaViewModel) {
     }
 }
 
-private fun formatWeatherTime(atMs: Long): String {
-    val calNow = java.util.Calendar.getInstance()
-    val calAt = java.util.Calendar.getInstance().apply { timeInMillis = atMs }
-    val sameDay = calNow.get(java.util.Calendar.YEAR) == calAt.get(java.util.Calendar.YEAR) &&
-        calNow.get(java.util.Calendar.DAY_OF_YEAR) == calAt.get(java.util.Calendar.DAY_OF_YEAR)
-    val pattern = if (sameDay) "HH:mm" else "dd/MM HH:mm"
-    return java.text.SimpleDateFormat(pattern, java.util.Locale.ITALY).format(java.util.Date(atMs))
-}
-
 @Composable
 fun TimelineScreen(vm: PizzaViewModel) {
     val ui = vm.ui
@@ -353,15 +344,6 @@ fun TimelineScreen(vm: PizzaViewModel) {
     }
 }
 
-private fun formatWeatherTime(atMs: Long): String {
-    val calNow = java.util.Calendar.getInstance()
-    val calAt = java.util.Calendar.getInstance().apply { timeInMillis = atMs }
-    val sameDay = calNow.get(java.util.Calendar.YEAR) == calAt.get(java.util.Calendar.YEAR) &&
-        calNow.get(java.util.Calendar.DAY_OF_YEAR) == calAt.get(java.util.Calendar.DAY_OF_YEAR)
-    val pattern = if (sameDay) "HH:mm" else "dd/MM HH:mm"
-    return java.text.SimpleDateFormat(pattern, java.util.Locale.ITALY).format(java.util.Date(atMs))
-}
-
 @Composable
 fun SpesaScreen(vm: PizzaViewModel) {
     val ui = vm.ui
@@ -407,15 +389,6 @@ fun SpesaScreen(vm: PizzaViewModel) {
             if (vm.notice.isNotBlank()) Notice(vm.notice)
         }
     }
-}
-
-private fun formatWeatherTime(atMs: Long): String {
-    val calNow = java.util.Calendar.getInstance()
-    val calAt = java.util.Calendar.getInstance().apply { timeInMillis = atMs }
-    val sameDay = calNow.get(java.util.Calendar.YEAR) == calAt.get(java.util.Calendar.YEAR) &&
-        calNow.get(java.util.Calendar.DAY_OF_YEAR) == calAt.get(java.util.Calendar.DAY_OF_YEAR)
-    val pattern = if (sameDay) "HH:mm" else "dd/MM HH:mm"
-    return java.text.SimpleDateFormat(pattern, java.util.Locale.ITALY).format(java.util.Date(atMs))
 }
 
 @Composable
@@ -489,15 +462,6 @@ fun DiarioScreen(vm: PizzaViewModel) {
             }
         }
     }
-}
-
-private fun formatWeatherTime(atMs: Long): String {
-    val calNow = java.util.Calendar.getInstance()
-    val calAt = java.util.Calendar.getInstance().apply { timeInMillis = atMs }
-    val sameDay = calNow.get(java.util.Calendar.YEAR) == calAt.get(java.util.Calendar.YEAR) &&
-        calNow.get(java.util.Calendar.DAY_OF_YEAR) == calAt.get(java.util.Calendar.DAY_OF_YEAR)
-    val pattern = if (sameDay) "HH:mm" else "dd/MM HH:mm"
-    return java.text.SimpleDateFormat(pattern, java.util.Locale.ITALY).format(java.util.Date(atMs))
 }
 
 @Composable
@@ -608,15 +572,6 @@ fun AltroScreen(vm: PizzaViewModel) {
             if (vm.noticeScope == "backup" && vm.notice.isNotBlank()) Notice(vm.notice)
         }
     }
-}
-
-private fun formatWeatherTime(atMs: Long): String {
-    val calNow = java.util.Calendar.getInstance()
-    val calAt = java.util.Calendar.getInstance().apply { timeInMillis = atMs }
-    val sameDay = calNow.get(java.util.Calendar.YEAR) == calAt.get(java.util.Calendar.YEAR) &&
-        calNow.get(java.util.Calendar.DAY_OF_YEAR) == calAt.get(java.util.Calendar.DAY_OF_YEAR)
-    val pattern = if (sameDay) "HH:mm" else "dd/MM HH:mm"
-    return java.text.SimpleDateFormat(pattern, java.util.Locale.ITALY).format(java.util.Date(atMs))
 }
 
 @Composable
