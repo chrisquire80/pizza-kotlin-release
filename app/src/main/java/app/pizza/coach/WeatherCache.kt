@@ -13,11 +13,16 @@ object WeatherCache {
     private const val MAX_AGE_MS = 3 * 3_600_000L
 
     private data class Entry(val lat: Double, val lon: Double, val fetchedAt: Long, val samples: List<ProofWeather.Sample>)
+    data class Loaded(val samples: List<ProofWeather.Sample>, val fetchedAt: Long, val fresh: Boolean)
 
     fun load(ctx: Context, lat: Double, lon: Double): List<ProofWeather.Sample> {
-        val entry = read(ctx) ?: return emptyList()
-        if (!close(entry.lat, lat) || !close(entry.lon, lon)) return emptyList()
-        return entry.samples
+        return loadMeta(ctx, lat, lon)?.samples ?: emptyList()
+    }
+
+    fun loadMeta(ctx: Context, lat: Double, lon: Double, nowMs: Long = System.currentTimeMillis()): Loaded? {
+        val entry = read(ctx) ?: return null
+        if (!close(entry.lat, lat) || !close(entry.lon, lon)) return null
+        return Loaded(entry.samples, entry.fetchedAt, nowMs - entry.fetchedAt < MAX_AGE_MS)
     }
 
     fun isFresh(ctx: Context, lat: Double, lon: Double, nowMs: Long = System.currentTimeMillis()): Boolean {

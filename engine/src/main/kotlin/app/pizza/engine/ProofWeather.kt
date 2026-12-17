@@ -34,6 +34,8 @@ object ProofWeather {
 
     data class Suggestion(
         val tempC: Double,
+        val roomTempC: Double,
+        val indoor: Boolean,
         val humidityPct: Double,
         val equivalentC: Double,
         val rhFactor: Double,
@@ -113,6 +115,14 @@ object ProofWeather {
         return (1.0 + (RH_REF - rh) / 500.0).coerceIn(0.92, 1.08)
     }
 
+    /** Temperatura ambiente effettiva: in casa resta ancorata alla T° impostata con deriva stagionale max ±1,5 °C. */
+    fun effectiveRoomC(outdoorC: Double, recipeC: Double, indoor: Boolean): Double {
+        if (!indoor) return round1(outdoorC.coerceIn(-40.0, 55.0))
+        val base = round1(recipeC.coerceIn(14.0, 34.0))
+        val drift = ((outdoorC - base) * 0.12).coerceIn(-1.5, 1.5)
+        return round1((base + drift).coerceIn(14.0, 34.0))
+    }
+
     /** Temperatura da passare a calculateDough perché includa anche l'umidità. */
     fun equivalentC(tempC: Double, humidityPct: Double): Double {
         val factor = rhFactor(humidityPct)
@@ -130,16 +140,24 @@ object ProofWeather {
         return round1((effNew - tc * 0.14).coerceIn(1.0, 48.0))
     }
 
-    fun suggest(input: PizzaMath.DoughInput, samples: List<Sample>, windows: List<Window>): Suggestion? {
+    fun suggest(
+        input: PizzaMath.DoughInput,
+        samples: List<Sample>,
+        windows: List<Window>,
+        indoor: Boolean = false
+    ): Suggestion? {
         val avg = average(samples, windows) ?: return null
         val base = PizzaMath.calculateDough(input)
-        val eq = equivalentC(avg.tempC, avg.humidityPct)
+        val roomC = effectiveRoomC(avg.tempC, base.ambientC, indoor)
+        val eq = equivalentC(roomC, avg.humidityPct)
         val adjusted = PizzaMath.calculateDough(input.copy(ambientC = eq))
         val ta = suggestedTaHours(base.taHours, base.tcHours, base.ambientC, eq)
         val span = windows.sumOf { (it.endMs - it.startMs).coerceAtLeast(0L) }
         val coverage = if (span <= 0L) 0.0 else (avg.coveredMs.toDouble() / span).coerceIn(0.0, 1.0)
         return Suggestion(
             tempC = avg.tempC,
+            roomTempC = roomC,
+            indoor = indoor,
             humidityPct = avg.humidityPct,
             equivalentC = eq,
             rhFactor = rhFactor(avg.humidityPct),

@@ -20,8 +20,8 @@ android {
         applicationId = "app.pizza.coach"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.7.9"
+        versionCode = 8
+        versionName = "1.7.10"
     }
     buildFeatures {
         compose = true
@@ -39,7 +39,9 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (signingProps.containsKey("storeFile")) {
                 signingConfig = signingConfigs.getByName("release")
             }

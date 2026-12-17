@@ -249,4 +249,23 @@ class ProofWeatherTest {
         assertEquals(41.89, ProofWeather.roundCoord(41.89193), 0.0)
         assertEquals(12.51, ProofWeather.roundCoord(12.51133), 0.0)
     }
+
+    @Test fun inCasaProteggeDalFreddoInvernaleEdEstateTorrida() {
+        val input = preset("stg24").input
+        val w = windows(input)
+        // Inverno: 4 °C fuori, 65% UR, cucina 21 °C -> in casa resta 19.5 °C (non 14.0 °C!)
+        val sWinterIn = ProofWeather.suggest(input, hourly(w, 4.0, 65.0), w, indoor = true)!!
+        val sWinterOut = ProofWeather.suggest(input, hourly(w, 4.0, 65.0), w, indoor = false)!!
+        assertEquals(4.0, sWinterIn.tempC, 0.05)
+        assertEquals(19.5, sWinterIn.roomTempC, 0.05)
+        assertEquals(19.5, sWinterIn.equivalentC, 0.05)
+        assertTrue(sWinterIn.indoor)
+        assertEquals(14.0, sWinterOut.equivalentC, 0.05)
+        assertTrue(sWinterIn.freshYeastG < sWinterOut.freshYeastG)
+
+        // Estate: 36 °C fuori, cucina impostata a 23 °C -> max +1.5 °C (24.5 °C)
+        val summerIn = ProofWeather.suggest(input.copy(ambientC = 23.0), hourly(w, 36.0, 65.0), w, indoor = true)!!
+        assertEquals(24.5, summerIn.roomTempC, 0.05)
+        assertEquals(24.5, summerIn.equivalentC, 0.05)
+    }
 }

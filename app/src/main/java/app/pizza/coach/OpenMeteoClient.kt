@@ -44,7 +44,7 @@ object OpenMeteoClient {
             conn.connectTimeout = 8000
             conn.readTimeout = 8000
             conn.setRequestProperty("Accept", "application/json")
-            conn.setRequestProperty("User-Agent", "Pizza/1.7.9")
+            conn.setRequestProperty("User-Agent", "Pizza/1.7.10")
             if (conn.responseCode != 200) return null
             val bos = ByteArrayOutputStream()
             val buf = ByteArray(4096)

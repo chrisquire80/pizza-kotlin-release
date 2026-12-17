@@ -3,7 +3,12 @@ package app.pizza.coach
 data class ChangelogRelease(val version: String, val date: String, val items: List<String>)
 
 val PIZZA_CHANGELOG = listOf(
-    ChangelogRelease("v1.7.9", "Oggi", listOf(
+    ChangelogRelease("v1.7.10", "Oggi", listOf(
+        "Meteo lievitazione: selettore «In casa» (predefinito) vs «Esterno / Veranda» in Altro. In casa evita correzioni da esterno in inverno/estate mantenendo la T° della cucina con umidità e deriva stagionale (±1,5 °C).",
+        "Orario dell'ultimo aggiornamento meteo visibile nella card (e indicazione «cache offline» senza rete).",
+        "APK ottimizzato con R8 e rimozione risorse inutilizzate."
+    )),
+    ChangelogRelease("v1.7.9", "Recente", listOf(
         "Meteo Open-Meteo sulle ore fuori dal frigo: temperatura e umidità previste, con correzione di lievito o tempi sulla stessa curva già usata dal calcolo. Città in Altro oppure posizione approssimativa; senza rete o senza luogo non cambia nulla.",
         "Notifica locale «Togli l'impasto dal frigo» quando il piano passa dal frigo alla temperatura ambiente, con anticipo impostabile. Resta attiva a app chiusa, dopo il riavvio, e si aggiorna o si annulla se il piano cambia."
     )),
@@ -51,4 +56,4 @@ val PIZZA_CHANGELOG = listOf(
     ))
 )
 
-const val APP_VER = "v1.7.9"
+const val APP_VER = "v1.7.10"

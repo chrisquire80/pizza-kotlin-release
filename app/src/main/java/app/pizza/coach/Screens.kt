@@ -238,6 +238,15 @@ fun ImpastoScreen(vm: PizzaViewModel) {
     }
 }
 
+private fun formatWeatherTime(atMs: Long): String {
+    val calNow = java.util.Calendar.getInstance()
+    val calAt = java.util.Calendar.getInstance().apply { timeInMillis = atMs }
+    val sameDay = calNow.get(java.util.Calendar.YEAR) == calAt.get(java.util.Calendar.YEAR) &&
+        calNow.get(java.util.Calendar.DAY_OF_YEAR) == calAt.get(java.util.Calendar.DAY_OF_YEAR)
+    val pattern = if (sameDay) "HH:mm" else "dd/MM HH:mm"
+    return java.text.SimpleDateFormat(pattern, java.util.Locale.ITALY).format(java.util.Date(atMs))
+}
+
 @Composable
 fun TimelineScreen(vm: PizzaViewModel) {
     val ui = vm.ui
@@ -344,6 +353,15 @@ fun TimelineScreen(vm: PizzaViewModel) {
     }
 }
 
+private fun formatWeatherTime(atMs: Long): String {
+    val calNow = java.util.Calendar.getInstance()
+    val calAt = java.util.Calendar.getInstance().apply { timeInMillis = atMs }
+    val sameDay = calNow.get(java.util.Calendar.YEAR) == calAt.get(java.util.Calendar.YEAR) &&
+        calNow.get(java.util.Calendar.DAY_OF_YEAR) == calAt.get(java.util.Calendar.DAY_OF_YEAR)
+    val pattern = if (sameDay) "HH:mm" else "dd/MM HH:mm"
+    return java.text.SimpleDateFormat(pattern, java.util.Locale.ITALY).format(java.util.Date(atMs))
+}
+
 @Composable
 fun SpesaScreen(vm: PizzaViewModel) {
     val ui = vm.ui
@@ -389,6 +407,15 @@ fun SpesaScreen(vm: PizzaViewModel) {
             if (vm.notice.isNotBlank()) Notice(vm.notice)
         }
     }
+}
+
+private fun formatWeatherTime(atMs: Long): String {
+    val calNow = java.util.Calendar.getInstance()
+    val calAt = java.util.Calendar.getInstance().apply { timeInMillis = atMs }
+    val sameDay = calNow.get(java.util.Calendar.YEAR) == calAt.get(java.util.Calendar.YEAR) &&
+        calNow.get(java.util.Calendar.DAY_OF_YEAR) == calAt.get(java.util.Calendar.DAY_OF_YEAR)
+    val pattern = if (sameDay) "HH:mm" else "dd/MM HH:mm"
+    return java.text.SimpleDateFormat(pattern, java.util.Locale.ITALY).format(java.util.Date(atMs))
 }
 
 @Composable
@@ -462,6 +489,15 @@ fun DiarioScreen(vm: PizzaViewModel) {
             }
         }
     }
+}
+
+private fun formatWeatherTime(atMs: Long): String {
+    val calNow = java.util.Calendar.getInstance()
+    val calAt = java.util.Calendar.getInstance().apply { timeInMillis = atMs }
+    val sameDay = calNow.get(java.util.Calendar.YEAR) == calAt.get(java.util.Calendar.YEAR) &&
+        calNow.get(java.util.Calendar.DAY_OF_YEAR) == calAt.get(java.util.Calendar.DAY_OF_YEAR)
+    val pattern = if (sameDay) "HH:mm" else "dd/MM HH:mm"
+    return java.text.SimpleDateFormat(pattern, java.util.Locale.ITALY).format(java.util.Date(atMs))
 }
 
 @Composable
@@ -574,6 +610,15 @@ fun AltroScreen(vm: PizzaViewModel) {
     }
 }
 
+private fun formatWeatherTime(atMs: Long): String {
+    val calNow = java.util.Calendar.getInstance()
+    val calAt = java.util.Calendar.getInstance().apply { timeInMillis = atMs }
+    val sameDay = calNow.get(java.util.Calendar.YEAR) == calAt.get(java.util.Calendar.YEAR) &&
+        calNow.get(java.util.Calendar.DAY_OF_YEAR) == calAt.get(java.util.Calendar.DAY_OF_YEAR)
+    val pattern = if (sameDay) "HH:mm" else "dd/MM HH:mm"
+    return java.text.SimpleDateFormat(pattern, java.util.Locale.ITALY).format(java.util.Date(atMs))
+}
+
 @Composable
 private fun MeteoCard(vm: PizzaViewModel, quiet: Boolean) {
     val w = vm.weather
@@ -584,10 +629,17 @@ private fun MeteoCard(vm: PizzaViewModel, quiet: Boolean) {
         when {
             w.status == "loading" && s == null -> Muted("Lettura della previsione…")
             w.status == "ready" && s != null -> {
-                Muted("Previsione sulle ore fuori dal frigo: ${fmt(s.tempC)} °C e ${fmt(s.humidityPct)}% di umidità.")
-                Muted("Temperatura usata per la correzione: ${fmt(s.equivalentC)} °C, al posto dei ${fmt(w.recipeC)} °C impostati.")
-                if (abs(s.equivalentC - s.tempC) >= 0.3) {
-                    Muted("L'umidità entra nella stessa curva del lievito e sposta la temperatura usata da ${fmt(s.tempC)} a ${fmt(s.equivalentC)} °C.")
+                if (s.indoor) {
+                    Muted("Meteo esterno: ${fmt(s.tempC)} °C e ${fmt(s.humidityPct)}% UR → in casa stimati ${fmt(s.roomTempC)} °C (equivalenti ${fmt(s.equivalentC)} °C con umidità).")
+                } else {
+                    Muted("Previsione sulle ore fuori dal frigo: ${fmt(s.tempC)} °C e ${fmt(s.humidityPct)}% di umidità.")
+                    Muted("Temperatura usata per la correzione: ${fmt(s.equivalentC)} °C, al posto dei ${fmt(w.recipeC)} °C impostati.")
+                    if (abs(s.equivalentC - s.tempC) >= 0.3) {
+                        Muted("L'umidità entra nella stessa curva del lievito e sposta la temperatura usata da ${fmt(s.tempC)} a ${fmt(s.equivalentC)} °C.")
+                    }
+                    if (s.tempC < 15.0 || s.tempC > 28.0) {
+                        Muted("T° esterna estrema: se impasti al chiuso passa alla modalità «In casa» in Altro.")
+                    }
                 }
                 if (w.note.isNotBlank()) Muted(w.note)
                 val suggested = when (w.yeastMode) {
@@ -615,7 +667,14 @@ private fun MeteoCard(vm: PizzaViewModel, quiet: Boolean) {
                         if (abs(taDelta) >= 0.1) PizzaButton("Applica ai tempi", { vm.applyForecastTime() }, Btn.Secondary)
                     }
                 }
-                if (w.place.isNotBlank()) Muted("Luogo: ${w.place}.")
+                if (w.place.isNotBlank() || w.fetchedAtMs > 0L) {
+                    val ts = if (w.fetchedAtMs > 0L) formatWeatherTime(w.fetchedAtMs) else ""
+                    val parts = buildList {
+                        if (w.place.isNotBlank()) add("Luogo: ${w.place}")
+                        if (ts.isNotBlank()) add("Meteo aggiornato alle $ts" + if (w.fromCache) " (cache offline)" else "")
+                    }
+                    Muted(parts.joinToString(" · ") + ".")
+                }
             }
             w.status == "unavailable" -> Muted(w.note.ifBlank { "Meteo non disponibile: uso la temperatura impostata." })
             else -> Muted("Con una città in Altro, o con la posizione approssimativa del telefono, la temperatura prevista corregge lievito o tempi. Senza luogo o senza rete il calcolo resta quello di sempre.")
@@ -633,10 +692,15 @@ private fun PlaceCard(vm: PizzaViewModel) {
     val askLoc = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) vm.usePhoneLocation() else vm.notePlaceDenied()
     }
-    PizzaCard {
-        CardTitle("Meteo lievitazione")
-        Muted("Serve per le ore in cui l'impasto sta fuori dal frigo. Puoi indicare una città oppure usare la posizione approssimativa del telefono. Se manca la rete o il luogo, dosi e tempi restano quelli di sempre. A Open-Meteo partono solo le coordinate, arrotondate.")
-        Muted(
+        PizzaCard {
+            CardTitle("Meteo lievitazione")
+            Muted("Serve per le ore in cui l'impasto sta fuori dal frigo. Puoi indicare una città oppure usare la posizione approssimativa del telefono. Se manca la rete o il luogo, dosi e tempi restano quelli di sempre. A Open-Meteo partono solo le coordinate, arrotondate.")
+            Segment(listOf("In casa" to ui.weatherIndoor, "Esterno / Veranda" to !ui.weatherIndoor)) { vm.setWeatherIndoor(it == 0) }
+            Muted(
+                if (ui.weatherIndoor) "In casa mantiene la T° della cucina applicando solo umidità e deriva stagionale (±1,5 °C), evitando dosi da esterno in inverno o estate."
+                else "Esterno / Veranda usa direttamente la temperatura esterna prevista sulle ore fuori dal frigo."
+            )
+            Muted(
             when {
                 ui.placeMode == "city" && ui.placeReady -> "Città impostata: ${ui.placeLabel}."
                 ui.placeMode == "phone" && ui.placeReady -> "Posizione approssimativa del telefono, arrotondata."
@@ -766,4 +830,13 @@ private fun warnKeys(warnings: List<String>): Set<String> = buildSet {
         if (it.contains("Sale", ignoreCase = true)) add("salt")
         if (it.contains("Ambiente", ignoreCase = true)) add("ambient")
     }
+}
+
+private fun formatWeatherTime(atMs: Long): String {
+    val calNow = java.util.Calendar.getInstance()
+    val calAt = java.util.Calendar.getInstance().apply { timeInMillis = atMs }
+    val sameDay = calNow.get(java.util.Calendar.YEAR) == calAt.get(java.util.Calendar.YEAR) &&
+        calNow.get(java.util.Calendar.DAY_OF_YEAR) == calAt.get(java.util.Calendar.DAY_OF_YEAR)
+    val pattern = if (sameDay) "HH:mm" else "dd/MM HH:mm"
+    return java.text.SimpleDateFormat(pattern, java.util.Locale.ITALY).format(java.util.Date(atMs))
 }

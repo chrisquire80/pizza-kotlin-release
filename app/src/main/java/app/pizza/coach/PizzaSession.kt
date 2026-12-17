@@ -47,12 +47,19 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     var weather by mutableStateOf(WeatherUi())
         private set
     private var forecastSamples: List<ProofWeather.Sample> = emptyList()
+    private var forecastFetchedAt: Long = 0L
+    private var forecastFromCache: Boolean = false
     private var weatherGen = 0
     private var linkToast = false
 
     init {
         store.load()
-        forecastSamples = WeatherCache.load(app, store.placeLat(), store.placeLon())
+        val cached = WeatherCache.loadMeta(app, store.placeLat(), store.placeLon())
+        if (cached != null) {
+            forecastSamples = cached.samples
+            forecastFetchedAt = cached.fetchedAt
+            forecastFromCache = !cached.fresh
+        }
         TimerNotifier.setWatchOnly(app, store.state.optBoolean("watchOnly", TimerNotifier.isWatchOnly(app)))
         TimerRearm.rearm(app)
         FridayReminderScheduler.rescheduleIfEnabled(app)
@@ -260,10 +267,18 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         notice = "Permesso posizione negato. Puoi scrivere la città: senza luogo il calcolo non cambia."
     }
 
+    fun setWeatherIndoor(indoor: Boolean) {
+        store.setWeatherIndoor(indoor)
+        haptic("tick")
+        publish()
+    }
+
     fun clearPlace() {
         weatherGen++
         store.clearPlace()
         forecastSamples = emptyList()
+        forecastFetchedAt = 0L
+        forecastFromCache = false
         WeatherCache.clear(getApplication())
         weather = WeatherUi()
         publish()
@@ -290,6 +305,8 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         val label = store.state.optString("placeLabel", "")
         if (mode == "none") {
             forecastSamples = emptyList()
+            forecastFetchedAt = 0L
+            forecastFromCache = false
             weather = WeatherUi()
             return
         }
@@ -318,11 +335,17 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
                             place = label,
                             note = "Meteo non disponibile: uso la temperatura impostata."
                         )
+                    } else {
+                        forecastFromCache = true
+                        publish()
                     }
                     return@post
                 }
+                val fetchedNow = System.currentTimeMillis()
                 forecastSamples = got
-                WeatherCache.save(app, lat, lon, System.currentTimeMillis(), got)
+                forecastFetchedAt = fetchedNow
+                forecastFromCache = false
+                WeatherCache.save(app, lat, lon, fetchedNow, got)
                 publish()
             }
         }, "pizza-meteo").start()
@@ -541,10 +564,12 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
             )
             return
         }
+        val indoor = store.weatherIndoor()
         val suggestion = ProofWeather.suggest(
             store.currentInput(),
             forecastSamples,
-            ProofWeather.ambientWindows(ui.timeline)
+            ProofWeather.ambientWindows(ui.timeline),
+            indoor = indoor
         )
         val note = when {
             suggestion == null -> "Previsione insufficiente per le ore a temperatura ambiente: uso la temperatura impostata."
@@ -555,6 +580,9 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
             status = if (suggestion == null) "unavailable" else "ready",
             place = label,
             suggestion = suggestion,
+            indoor = indoor,
+            fetchedAtMs = forecastFetchedAt,
+            fromCache = forecastFromCache,
             recipeC = ui.dough.ambientC,
             yeastNow = ui.yeastG,
             yeastCode = ui.yeastCode,
@@ -659,6 +687,7 @@ data class AppUi(
     val placeMode: String = "none",
     val placeLabel: String = "",
     val placeReady: Boolean = false,
+    val weatherIndoor: Boolean = true,
     val fridgeNotify: Boolean = true,
     val fridgeLeadMin: Int = 0
 )
@@ -667,6 +696,9 @@ data class WeatherUi(
     val status: String = "off",
     val place: String = "",
     val suggestion: ProofWeather.Suggestion? = null,
+    val indoor: Boolean = true,
+    val fetchedAtMs: Long = 0L,
+    val fromCache: Boolean = false,
     val recipeC: Double = 21.0,
     val yeastNow: Double = 0.0,
     val yeastCode: String = "LBF",
@@ -815,6 +847,7 @@ class PizzaStore(private val ctx: Context) {
             placeMode = state.optString("placeMode", "none").ifBlank { "none" },
             placeLabel = state.optString("placeLabel", ""),
             placeReady = state.optString("placeMode", "none") != "none" && state.has("placeLat") && state.has("placeLon"),
+            weatherIndoor = weatherIndoor(),
             fridgeNotify = state.optBoolean("fridgeNotify", true),
             fridgeLeadMin = state.optInt("fridgeLeadMin", 0)
         )
@@ -1005,6 +1038,11 @@ class PizzaStore(private val ctx: Context) {
 
     fun placeLat(): Double = if (state.has("placeLat")) state.optDouble("placeLat") else Double.NaN
     fun placeLon(): Double = if (state.has("placeLon")) state.optDouble("placeLon") else Double.NaN
+    fun weatherIndoor(): Boolean = state.optBoolean("weatherIndoor", true)
+    fun setWeatherIndoor(indoor: Boolean) {
+        state.put("weatherIndoor", indoor)
+        save()
+    }
 
     fun setPlace(mode: String, label: String, lat: Double, lon: Double) {
         state.put("placeMode", mode)

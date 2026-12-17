@@ -1,0 +1,11 @@
+-keep class app.pizza.coach.MainActivity { *; }
+-keep class app.pizza.coach.BootReceiver { *; }
+-keep class app.pizza.coach.TimerReceiver { *; }
+-keep class app.pizza.coach.StepReminderReceiver { *; }
+-keep class app.pizza.coach.FridayReminderReceiver { *; }
+-keep class app.pizza.coach.ExtraTimerReceiver { *; }
+-keep class app.pizza.coach.PizzaWidgetProvider { *; }
+-keep class app.pizza.coach.NativeEvents { *; }
+-keep class app.pizza.coach.NativeEvents$* { *; }
+-keep class app.pizza.engine.** { *; }
+-dontwarn javax.annotation.**
