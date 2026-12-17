@@ -1,6 +1,11 @@
 package app.pizza.coach
 
+import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -32,11 +37,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.pizza.engine.PizzaMath
+import kotlin.math.abs
 
 @Composable
 fun ImpastoScreen(vm: PizzaViewModel) {
@@ -120,6 +127,7 @@ fun ImpastoScreen(vm: PizzaViewModel) {
                 PizzaButton("Diario 📖", { vm.selectTab(Tab.DIARIO) }, Btn.Secondary)
             }
         }
+        MeteoCard(vm, quiet = true)
         d.preferment?.let { pf ->
             PizzaCard {
                 CardTitle(if (pf.type == PizzaMath.PrefType.BIGA) "Prefermento · Biga 45%" else "Prefermento · Poolish 100%")
@@ -245,6 +253,7 @@ fun TimelineScreen(vm: PizzaViewModel) {
             }
             if (vm.notice.isNotBlank() && vm.noticeScope.isEmpty()) Notice(vm.notice)
         }
+        MeteoCard(vm, quiet = false)
         PizzaCard {
             CardTitle("Tabella di marcia (${fmt(ui.dough.totalHours)} h)")
             for ((index, st) in ui.timeline.withIndex()) {
@@ -483,6 +492,7 @@ fun AltroScreen(vm: PizzaViewModel) {
             }
             if (vm.noticeScope == "update" && vm.notice.isNotBlank()) Notice(vm.notice)
         }
+        PlaceCard(vm)
         PizzaCard {
             CardTitle("Tema e schermo")
             Segment(listOf("Auto" to (ui.theme == "auto"), "Scuro" to (ui.theme == "dark"), "Chiaro" to (ui.theme == "light"))) {
@@ -516,6 +526,28 @@ fun AltroScreen(vm: PizzaViewModel) {
                     PizzaButton(if (fri.enabled) "Attivo" else "Spento", { vm.toggleFriday() }, if (fri.enabled) Btn.Primary else Btn.Secondary, compact = true)
                 }
             }
+            val lead = ui.fridgeLeadMin
+            val notifOn = (ctx.getSystemService(NotificationManager::class.java))?.areNotificationsEnabled() != false
+            SettingLine(
+                "Togli l'impasto dal frigo",
+                "Avviso sul telefono quando il piano passa dal frigo alla temperatura ambiente. Resta attivo a app chiusa e dopo un riavvio, e si sposta o si annulla se cambi il piano."
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PizzaButton("−15 min", { vm.shiftFridgeLead(-15) }, Btn.Ghost, compact = true)
+                    PizzaButton("+15 min", { vm.shiftFridgeLead(15) }, Btn.Ghost, compact = true)
+                    PizzaButton(if (ui.fridgeNotify) "Attivo" else "Spento", { vm.toggleFridgeNotify() }, if (ui.fridgeNotify) Btn.Primary else Btn.Secondary, compact = true)
+                }
+                Muted(if (lead <= 0) "All'orario esatto, senza anticipo." else "Anticipo di $lead minuti.")
+                if (!notifOn) {
+                    Muted("Permesso notifiche disattivato: abilitalo per ricevere l'avviso.")
+                    PizzaButton("Impostazioni notifiche", {
+                        ctx.startActivity(
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                        )
+                    }, Btn.Secondary, compact = true)
+                }
+            }
         }
         PizzaCard {
             CardTitle("Telegram diretto")
@@ -539,6 +571,90 @@ fun AltroScreen(vm: PizzaViewModel) {
             }
             if (vm.noticeScope == "backup" && vm.notice.isNotBlank()) Notice(vm.notice)
         }
+    }
+}
+
+@Composable
+private fun MeteoCard(vm: PizzaViewModel, quiet: Boolean) {
+    val w = vm.weather
+    val s = w.suggestion
+    if (quiet && w.status != "ready") return
+    PizzaCard {
+        CardTitle("Meteo fuori dal frigo")
+        when {
+            w.status == "loading" && s == null -> Muted("Lettura della previsione…")
+            w.status == "ready" && s != null -> {
+                Muted("Previsione sulle ore fuori dal frigo: ${fmt(s.tempC)} °C e ${fmt(s.humidityPct)}% di umidità.")
+                Muted("Temperatura usata per la correzione: ${fmt(s.equivalentC)} °C, al posto dei ${fmt(w.recipeC)} °C impostati.")
+                if (abs(s.equivalentC - s.tempC) >= 0.3) {
+                    Muted("L'umidità entra nella stessa curva del lievito e sposta la temperatura usata da ${fmt(s.tempC)} a ${fmt(s.equivalentC)} °C.")
+                }
+                if (w.note.isNotBlank()) Muted(w.note)
+                val suggested = when (w.yeastMode) {
+                    "lsa" -> s.lsaYeastG
+                    "lsi" -> s.lsiYeastG
+                    else -> s.freshYeastG
+                }
+                val yeastDelta = suggested - w.yeastNow
+                val taDelta = s.taHours - w.taNow
+                val close = abs(s.equivalentC - w.recipeC) < 0.3 && abs(yeastDelta) < 0.05 && abs(taDelta) < 0.1
+                if (close) {
+                    Muted("Nessuna correzione proposta: la previsione è vicina alla temperatura impostata.")
+                } else {
+                    Muted("Lievito ${w.yeastCode}: ${fmt(suggested)} g invece di ${fmt(w.yeastNow)} g, a ore invariate.")
+                    Muted(
+                        if (w.tcNow > 0)
+                            "Ore a TA: ${fmt(s.taHours)} h invece di ${fmt(w.taNow)} h, con gli stessi grammi di lievito. Il frigo resta ${fmt(w.tcNow)} h."
+                        else
+                            "Ore a TA: ${fmt(s.taHours)} h invece di ${fmt(w.taNow)} h, con gli stessi grammi di lievito."
+                    )
+                    if (s.humidityPct < 50) Muted("Aria secca: tieni l'impasto coperto, la superficie si secca e la lievitazione rallenta un poco.")
+                    else if (s.humidityPct > 80) Muted("Umidità alta: la lievitazione è un filo più rapida.")
+                    BtnRow {
+                        if (abs(yeastDelta) >= 0.05) PizzaButton("Applica al lievito", { vm.applyForecastYeast() }, Btn.Primary)
+                        if (abs(taDelta) >= 0.1) PizzaButton("Applica ai tempi", { vm.applyForecastTime() }, Btn.Secondary)
+                    }
+                }
+                if (w.place.isNotBlank()) Muted("Luogo: ${w.place}.")
+            }
+            w.status == "unavailable" -> Muted(w.note.ifBlank { "Meteo non disponibile: uso la temperatura impostata." })
+            else -> Muted("Con una città in Altro, o con la posizione approssimativa del telefono, la temperatura prevista corregge lievito o tempi. Senza luogo o senza rete il calcolo resta quello di sempre.")
+        }
+    }
+}
+
+@Composable
+private fun PlaceCard(vm: PizzaViewModel) {
+    val ui = vm.ui
+    val ctx = LocalContext.current
+    var city by remember(ui.placeLabel, ui.placeMode) {
+        mutableStateOf(if (ui.placeMode == "city") ui.placeLabel else "")
+    }
+    val askLoc = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.usePhoneLocation() else vm.notePlaceDenied()
+    }
+    PizzaCard {
+        CardTitle("Meteo lievitazione")
+        Muted("Serve per le ore in cui l'impasto sta fuori dal frigo. Puoi indicare una città oppure usare la posizione approssimativa del telefono. Se manca la rete o il luogo, dosi e tempi restano quelli di sempre. A Open-Meteo partono solo le coordinate, arrotondate.")
+        Muted(
+            when {
+                ui.placeMode == "city" && ui.placeReady -> "Città impostata: ${ui.placeLabel}."
+                ui.placeMode == "phone" && ui.placeReady -> "Posizione approssimativa del telefono, arrotondata."
+                ui.placeMode == "phone" -> "Posizione del telefono non ancora disponibile."
+                else -> "Nessun luogo impostato."
+            }
+        )
+        PizzaField(city, { city = it }, "Città", placeholder = "Roma")
+        BtnRow {
+            PizzaButton("Salva città", { vm.saveCity(city) }, Btn.Primary)
+            PizzaButton("Usa posizione del telefono", {
+                val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (granted) vm.usePhoneLocation() else askLoc.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+            }, Btn.Secondary)
+            if (ui.placeMode != "none") PizzaButton("Non usare il meteo", { vm.clearPlace() }, Btn.Ghost)
+        }
+        if (vm.noticeScope == "place" && vm.notice.isNotBlank()) Notice(vm.notice, ok = false)
     }
 }
 

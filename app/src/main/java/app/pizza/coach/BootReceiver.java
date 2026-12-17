@@ -12,5 +12,6 @@ public class BootReceiver extends BroadcastReceiver {
         PizzaWidgetProvider.refreshAll(context);
         TimerRearm.rearm(context);
         ExtraTimerScheduler.rescheduleFromDisk(context);
+        PizzaStore.rescheduleFridgeFromDisk(context);
     }
 }

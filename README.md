@@ -8,8 +8,8 @@ Sostituisce il wrapper WebView di Pizza (`app.pizza.coach`, Android 1.0.3) con l
 |---|---|
 | Nome | Pizza |
 | applicationId | `app.pizza.coach` |
-| versionCode | 5 |
-| versionName | 1.7.7 |
+| versionCode | 7 |
+| versionName | 1.7.9 |
 
 È un aggiornamento sul posto: stesso pacchetto della versione già installata, versionCode maggiore di 4. L'APK di rilascio va firmato con la stessa chiave (`PIZZA_KEYSTORE_BASE64`, `PIZZA_STORE_PASSWORD`, `PIZZA_KEY_ALIAS`, `PIZZA_KEY_PASSWORD`). Senza quei secret il workflow di release si ferma e non produce un APK di debug al loro posto.
 
@@ -20,7 +20,8 @@ L'artefatto della CI sulle pull request è un APK **debug**. Non si installa sop
 Cinque sezioni, in italiano, come la PWA: **Impasto**, **Timeline**, **Spesa**, **Diario**, **Altro**.
 
 - Impasto: tonda, teglia e pala, preset (compreso senza glutine), dosi, lievito LBF/LSA/LSI, planetaria o a mano, temperatura acqua e ghiaccio, farine e blend, nutrizione, confronto A vs B, correggi impasto, preset personali, link ricetta.
-- Timeline: infornata, spunte, notifiche degli step, registro temperature, timer multipli, timer rapidi di cottura.
+- Timeline: infornata, spunte, notifiche degli step, registro temperature, timer multipli, timer rapidi di cottura. Se c'è un riposo in frigo seguito da una fase a temperatura ambiente, una notifica locale avvisa quando togliere l'impasto (anticipo in Altro). Si aggiorna col piano, si annulla se il frigo sparisce, e torna dopo il riavvio.
+- Meteo Open-Meteo sulle ore fuori dal frigo: temperatura e umidità previste correggono lievito o tempi con la stessa curva già usata dal calcolo. Luogo da città impostata in Altro, oppure dalla posizione approssimativa del telefono. Senza rete o senza luogo il calcolo non cambia. Al servizio partono solo le coordinate arrotondate.
 - Spesa: gusti, lista, copia e invio Telegram.
 - Diario: voto, cornicione, cottura, digeribilità, note, foto, ricerca, card PNG, ripeti, backup.
 - Altro: tema, testo grande e contrasto, schermo acceso, Solo Watch, isola flottante, promemoria del venerdì, Telegram, backup JSON, novità, controllo aggiornamenti.

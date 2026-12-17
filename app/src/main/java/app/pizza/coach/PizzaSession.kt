@@ -1,18 +1,22 @@
 package app.pizza.coach
 
+import android.Manifest
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import app.pizza.engine.PizzaMath
+import app.pizza.engine.ProofWeather
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -40,10 +44,15 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     var draft by mutableStateOf(DiaryDraft())
     var notice by mutableStateOf("")
     var noticeScope by mutableStateOf("")
+    var weather by mutableStateOf(WeatherUi())
+        private set
+    private var forecastSamples: List<ProofWeather.Sample> = emptyList()
+    private var weatherGen = 0
     private var linkToast = false
 
     init {
         store.load()
+        forecastSamples = WeatherCache.load(app, store.placeLat(), store.placeLon())
         TimerNotifier.setWatchOnly(app, store.state.optBoolean("watchOnly", TimerNotifier.isWatchOnly(app)))
         TimerRearm.rearm(app)
         FridayReminderScheduler.rescheduleIfEnabled(app)
@@ -51,7 +60,12 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         UpdateChecker.checkAsync(app)
         val meta = app.getSharedPreferences("pizza_kotlin_meta", Context.MODE_PRIVATE)
         if (meta.getString("seen", "") != APP_VER) showChangelog = true
+        if (store.state.optString("placeMode", "none") != "none" && forecastSamples.isEmpty()) {
+            weather = WeatherUi(status = "loading", place = store.state.optString("placeLabel", ""))
+        }
         publish()
+        maybeRefreshPhoneFix()
+        refreshWeather(false)
     }
 
     fun consumeToast() { toast = null }
@@ -86,6 +100,7 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         notice = ""
         noticeScope = ""
         haptic("tick")
+        if (t == Tab.IMPASTO || t == Tab.TIMELINE) refreshWeather(false)
     }
 
     fun setStyle(style: String) {
@@ -173,6 +188,144 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         notice = "Notifiche Android programmate per tutti gli step futuri!"
         noticeScope = ""
         haptic("click")
+    }
+
+    fun toggleFridgeNotify() {
+        store.state.put("fridgeNotify", !store.state.optBoolean("fridgeNotify", true))
+        store.save()
+        haptic("tick")
+        publish()
+    }
+
+    fun shiftFridgeLead(delta: Int) {
+        val next = (store.state.optInt("fridgeLeadMin", 0) + delta).coerceIn(0, 120)
+        store.state.put("fridgeLeadMin", next)
+        store.save()
+        haptic("tick")
+        publish()
+    }
+
+    fun saveCity(name: String) {
+        if (ProofWeather.geocodeUrl(name) == null) {
+            noticeScope = "place"
+            notice = "Scrivi il nome di una città."
+            return
+        }
+        noticeScope = "place"
+        notice = ""
+        Thread({
+            when (val geo = OpenMeteoClient.geocode(name)) {
+                is OpenMeteoClient.Geo.Found -> main.post {
+                    store.setPlace("city", geo.place.label, geo.place.lat, geo.place.lon)
+                    toast = "Luogo: ${geo.place.label}"
+                    forecastSamples = emptyList()
+                    weather = WeatherUi(status = "loading", place = geo.place.label)
+                    publish()
+                    refreshWeather(true)
+                }
+                OpenMeteoClient.Geo.NotFound -> main.post {
+                    noticeScope = "place"
+                    notice = "Nessuna città con questo nome. Il calcolo resta quello attuale."
+                }
+                else -> main.post {
+                    noticeScope = "place"
+                    notice = "Meteo non raggiungibile. Riprova quando c'è rete: il calcolo non è cambiato."
+                }
+            }
+        }, "pizza-geo").start()
+    }
+
+    fun usePhoneLocation() {
+        PlaceLocator.capture(getApplication()) { fix ->
+            main.post {
+                if (fix == null) {
+                    noticeScope = "place"
+                    notice = "Posizione non disponibile. Scrivi la città, oppure continua con la temperatura impostata."
+                    return@post
+                }
+                store.setPlace("phone", "Posizione del telefono", fix.lat, fix.lon)
+                noticeScope = "place"
+                notice = ""
+                toast = "Posizione approssimativa salvata."
+                forecastSamples = emptyList()
+                weather = WeatherUi(status = "loading", place = "Posizione del telefono")
+                publish()
+                refreshWeather(true)
+            }
+        }
+    }
+
+    fun notePlaceDenied() {
+        noticeScope = "place"
+        notice = "Permesso posizione negato. Puoi scrivere la città: senza luogo il calcolo non cambia."
+    }
+
+    fun clearPlace() {
+        weatherGen++
+        store.clearPlace()
+        forecastSamples = emptyList()
+        WeatherCache.clear(getApplication())
+        weather = WeatherUi()
+        publish()
+    }
+
+    fun applyForecastYeast() {
+        val s = weather.suggestion ?: return
+        store.setRecipeNumber("ambientC", s.equivalentC)
+        toast = "Lievito ricalcolato con ${fmt(s.equivalentC)} °C. Le ore del piano restano quelle di prima."
+        haptic("click")
+        publish()
+    }
+
+    fun applyForecastTime() {
+        val s = weather.suggestion ?: return
+        store.setRecipeNumbers(mapOf("ambientC" to s.equivalentC, "taHours" to s.taHours))
+        toast = "Tempi a TA: ${fmt(s.taHours)} h a ${fmt(s.equivalentC)} °C. Il lievito resta lo stesso."
+        haptic("click")
+        publish()
+    }
+
+    fun refreshWeather(force: Boolean) {
+        val mode = store.state.optString("placeMode", "none")
+        val label = store.state.optString("placeLabel", "")
+        if (mode == "none") {
+            forecastSamples = emptyList()
+            weather = WeatherUi()
+            return
+        }
+        val lat = store.placeLat()
+        val lon = store.placeLon()
+        if (!lat.isFinite() || !lon.isFinite()) {
+            weather = WeatherUi(
+                status = "unavailable",
+                place = label,
+                note = "Meteo non disponibile: uso la temperatura impostata."
+            )
+            return
+        }
+        val app = getApplication<Application>()
+        if (!force && forecastSamples.isNotEmpty() && WeatherCache.isFresh(app, lat, lon)) return
+        val gen = ++weatherGen
+        if (forecastSamples.isEmpty()) weather = WeatherUi(status = "loading", place = label)
+        Thread({
+            val got = OpenMeteoClient.fetchForecast(lat, lon)
+            main.post {
+                if (gen != weatherGen) return@post
+                if (got == null) {
+                    if (forecastSamples.isEmpty()) {
+                        weather = WeatherUi(
+                            status = "unavailable",
+                            place = label,
+                            note = "Meteo non disponibile: uso la temperatura impostata."
+                        )
+                    }
+                    return@post
+                }
+                forecastSamples = got
+                WeatherCache.save(app, lat, lon, System.currentTimeMillis(), got)
+                publish()
+            }
+        }, "pizza-meteo").start()
     }
     fun startTimer(sec: Int, label: String) {
         store.startTimer(sec, label)
@@ -349,6 +502,67 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         ui = store.snapshot()
         readNativeTimer()
         if (linkToast) linkToast = false
+        applyForecastToWeather()
+    }
+
+    private fun maybeRefreshPhoneFix() {
+        if (store.state.optString("placeMode", "none") != "phone") return
+        val app = getApplication<Application>()
+        val granted = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!granted) return
+        val age = System.currentTimeMillis() - store.state.optLong("placeFixAt", 0L)
+        if (age < 6 * 3_600_000L && store.state.has("placeLat")) return
+        PlaceLocator.capture(app) { fix ->
+            if (fix == null) return@capture
+            main.post {
+                if (store.state.optString("placeMode", "none") != "phone") return@post
+                val same = store.placeLat() == fix.lat && store.placeLon() == fix.lon
+                store.setPlace("phone", "Posizione del telefono", fix.lat, fix.lon)
+                publish()
+                if (!same) refreshWeather(true)
+            }
+        }
+    }
+
+    private fun applyForecastToWeather() {
+        val mode = store.state.optString("placeMode", "none")
+        val label = store.state.optString("placeLabel", "")
+        if (mode == "none") {
+            weather = WeatherUi()
+            return
+        }
+        if (forecastSamples.isEmpty()) {
+            weather = if (weather.status == "loading") weather.copy(place = label)
+            else WeatherUi(
+                status = "unavailable",
+                place = label,
+                note = "Meteo non disponibile: uso la temperatura impostata."
+            )
+            return
+        }
+        val suggestion = ProofWeather.suggest(
+            store.currentInput(),
+            forecastSamples,
+            ProofWeather.ambientWindows(ui.timeline)
+        )
+        val note = when {
+            suggestion == null -> "Previsione insufficiente per le ore a temperatura ambiente: uso la temperatura impostata."
+            suggestion.coverage < 0.6 -> "La previsione copre solo una parte delle ore fuori dal frigo."
+            else -> ""
+        }
+        weather = WeatherUi(
+            status = if (suggestion == null) "unavailable" else "ready",
+            place = label,
+            suggestion = suggestion,
+            recipeC = ui.dough.ambientC,
+            yeastNow = ui.yeastG,
+            yeastCode = ui.yeastCode,
+            yeastMode = ui.yeastMode,
+            taNow = ui.dough.taHours,
+            tcNow = ui.dough.tcHours,
+            note = note
+        )
     }
 
     private fun haptic(kind: String) {
@@ -441,7 +655,25 @@ data class AppUi(
     val extra: List<ExtraRow> = emptyList(),
     val gfNote: String? = null,
     val gfHydro: Double? = null,
-    val gfOil: Double? = null
+    val gfOil: Double? = null,
+    val placeMode: String = "none",
+    val placeLabel: String = "",
+    val placeReady: Boolean = false,
+    val fridgeNotify: Boolean = true,
+    val fridgeLeadMin: Int = 0
+)
+
+data class WeatherUi(
+    val status: String = "off",
+    val place: String = "",
+    val suggestion: ProofWeather.Suggestion? = null,
+    val recipeC: Double = 21.0,
+    val yeastNow: Double = 0.0,
+    val yeastCode: String = "LBF",
+    val yeastMode: String = "lbf",
+    val taNow: Double = 0.0,
+    val tcNow: Double = 0.0,
+    val note: String = ""
 )
 
 data class DiaryRow(
@@ -465,7 +697,10 @@ class PizzaStore(private val ctx: Context) {
         diary = if (diaryFile.exists()) JSONArray(diaryFile.readText()) else JSONArray()
         val rolled = rollBake()
         if (rolled || !stateFile.exists()) save()
-        else syncWidget()
+        else {
+            syncWidget()
+            syncFridgeAlarm()
+        }
     }
 
     fun snapshot(): AppUi {
@@ -576,7 +811,12 @@ class PizzaStore(private val ctx: Context) {
             extra = extra,
             gfNote = if (flour?.glutenFree == true) flour.notes else null,
             gfHydro = flour?.recHydro,
-            gfOil = flour?.oilRec
+            gfOil = flour?.oilRec,
+            placeMode = state.optString("placeMode", "none").ifBlank { "none" },
+            placeLabel = state.optString("placeLabel", ""),
+            placeReady = state.optString("placeMode", "none") != "none" && state.has("placeLat") && state.has("placeLon"),
+            fridgeNotify = state.optBoolean("fridgeNotify", true),
+            fridgeLeadMin = state.optInt("fridgeLeadMin", 0)
         )
     }
 
@@ -587,6 +827,7 @@ class PizzaStore(private val ctx: Context) {
         diaryFile.writeText(diary.toString())
         syncWidget()
         ExtraTimerScheduler.sync(ctx, state.optJSONArray("extraTimers"))
+        syncFridgeAlarm()
     }
 
     fun syncDerivedWeights() {
@@ -751,11 +992,73 @@ class PizzaStore(private val ctx: Context) {
 
     fun scheduleAlarms() {
         val ui = snapshot()
+        val skipBalling = state.optBoolean("fridgeNotify", true) && ui.timeline.any { it.id == "fridge" }
         val arr = JSONArray()
         for (st in ui.timeline) {
+            if (skipBalling && st.id == "balling") continue
             arr.put(JSONObject().put("atMs", st.atMs).put("title", st.title).put("detail", st.detail).put("id", st.id))
         }
         StepReminderScheduler.scheduleAll(ctx, arr.toString())
+    }
+
+    fun currentInput() = recipe().toInput()
+
+    fun placeLat(): Double = if (state.has("placeLat")) state.optDouble("placeLat") else Double.NaN
+    fun placeLon(): Double = if (state.has("placeLon")) state.optDouble("placeLon") else Double.NaN
+
+    fun setPlace(mode: String, label: String, lat: Double, lon: Double) {
+        state.put("placeMode", mode)
+        state.put("placeLabel", label.take(48))
+        state.put("placeLat", ProofWeather.roundCoord(lat))
+        state.put("placeLon", ProofWeather.roundCoord(lon))
+        state.put("placeFixAt", System.currentTimeMillis())
+        save()
+    }
+
+    fun clearPlace() {
+        state.put("placeMode", "none")
+        state.remove("placeLabel")
+        state.remove("placeLat")
+        state.remove("placeLon")
+        state.remove("placeFixAt")
+        save()
+    }
+
+    fun setRecipeNumber(field: String, value: Double) {
+        setRecipeNumbers(mapOf(field to value))
+    }
+
+    fun setRecipeNumbers(values: Map<String, Double>) {
+        val recipe = recipeObj()
+        for ((key, value) in values) recipe.put(key, ProofWeather.round1(value))
+        save()
+    }
+
+    fun syncFridgeAlarm() {
+        try {
+            if (!state.optBoolean("fridgeNotify", true)) {
+                StepReminderScheduler.cancelFridgeOut(ctx)
+                return
+            }
+            val recipe = recipe()
+            val dough = PizzaMath.calculateDough(recipe.toInput())
+            val bakeMs = parseBake(state.optString("bakeAt"))
+            if (bakeMs == null || bakeMs <= System.currentTimeMillis()) {
+                StepReminderScheduler.cancelFridgeOut(ctx)
+                return
+            }
+            val steps = PizzaMath.buildTimeline(
+                dough, bakeMs, recipe.preheatMin, state.optString("flour1Id", "custom"),
+                recipe.bakeTempC, recipe.bakeSec
+            )
+            val done = state.optJSONObject("doneSteps")?.optBoolean("balling") == true
+            val lead = state.optInt("fridgeLeadMin", 0)
+            val at = ProofWeather.fridgeOutAlarmMs(steps, lead, System.currentTimeMillis(), done)
+            if (at == null) StepReminderScheduler.cancelFridgeOut(ctx)
+            else StepReminderScheduler.scheduleFridgeOut(ctx, at, ProofWeather.fridgeOutDetail(lead))
+        } catch (_: Exception) {
+            StepReminderScheduler.cancelFridgeOut(ctx)
+        }
     }
 
     fun startTimer(sec: Int, label: String) {
@@ -1001,6 +1304,22 @@ class PizzaStore(private val ctx: Context) {
     companion object {
         fun exists(ctx: Context) = File(ctx.filesDir, "pizza-state.json").exists()
 
+        @JvmStatic
+        fun rescheduleFridgeFromDisk(ctx: Context) {
+            try {
+                val file = File(ctx.filesDir, "pizza-state.json")
+                if (!file.exists()) {
+                    StepReminderScheduler.cancelFridgeOut(ctx)
+                    return
+                }
+                val store = PizzaStore(ctx)
+                store.state = JSONObject(file.readText())
+                store.syncFridgeAlarm()
+            } catch (_: Exception) {
+                StepReminderScheduler.cancelFridgeOut(ctx)
+            }
+        }
+
         fun importWebViewDump(ctx: Context, raw: String?) {
             if (raw.isNullOrBlank() || raw == "null") return
             try {
@@ -1056,6 +1375,7 @@ class PizzaStore(private val ctx: Context) {
                 .put("shopChecked", JSONObject())
                 .put("theme", "auto").put("watchOnly", false).put("soundMode", "tapping")
                 .put("soundVol", 0.9).put("keepScreenOn", false)
+                .put("fridgeNotify", true).put("fridgeLeadMin", 0).put("placeMode", "none")
         }
 
         private fun presetJson(p: PizzaMath.Preset): JSONObject {

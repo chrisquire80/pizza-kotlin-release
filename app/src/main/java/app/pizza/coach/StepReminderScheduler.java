@@ -18,9 +18,14 @@ final class StepReminderScheduler {
 
     private StepReminderScheduler() {}
 
+    /** Fuori da 8200–8211, usati dagli step generici della timeline. */
+    static final int FRIDGE_OUT_ID = 8212;
+
     static void scheduleAll(Context ctx, String stepsJson) {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
-        if (am == null || stepsJson == null) return;
+        if (am == null) return;
+        for (int i = 0; i < 12; i++) am.cancel(stepPending(ctx, i, null, null));
+        if (stepsJson == null) return;
         long now = System.currentTimeMillis();
         try {
             JSONArray arr = new JSONArray(stepsJson);
@@ -28,22 +33,58 @@ final class StepReminderScheduler {
                 JSONObject o = arr.getJSONObject(i);
                 long at = o.optLong("atMs", 0);
                 if (at <= now + 5000L) continue;
-                Intent it = new Intent(ctx, StepReminderReceiver.class).setAction(ACTION_STEP)
-                        .putExtra("title", o.optString("title", "Step pizzata"))
-                        .putExtra("detail", o.optString("detail", ""))
-                        .putExtra("id", 8200 + i);
-                PendingIntent pi = PendingIntent.getBroadcast(ctx, 8200 + i, it, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-                try {
-                    if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
-                        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
-                    } else {
-                        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
-                    }
-                } catch (SecurityException e) {
-                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
-                }
+                PendingIntent pi = stepPending(ctx, i, o.optString("title", "Step pizzata"), o.optString("detail", ""));
+                arm(am, at, pi);
             }
         } catch (Exception ignored) {}
+    }
+
+    /** Promemoria «togli l'impasto dal frigo»: stesso canale degli step, orario proprio. */
+    static void scheduleFridgeOut(Context ctx, long atMs, String detail) {
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        PendingIntent pi = fridgePending(ctx, detail);
+        if (atMs <= System.currentTimeMillis()) {
+            am.cancel(pi);
+            return;
+        }
+        arm(am, atMs, pi);
+    }
+
+    static void cancelFridgeOut(Context ctx) {
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        am.cancel(fridgePending(ctx, ""));
+    }
+
+    private static void arm(AlarmManager am, long atMs, PendingIntent pi) {
+        try {
+            if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi);
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi);
+            }
+        } catch (SecurityException e) {
+            try {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi);
+            } catch (Exception ignored) {}
+        } catch (Exception ignored) {}
+    }
+
+    private static PendingIntent stepPending(Context ctx, int index, String title, String detail) {
+        Intent it = new Intent(ctx, StepReminderReceiver.class).setAction(ACTION_STEP)
+                .putExtra("id", 8200 + index);
+        if (title != null) it.putExtra("title", title);
+        if (detail != null) it.putExtra("detail", detail);
+        return PendingIntent.getBroadcast(ctx, 8200 + index, it, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    private static PendingIntent fridgePending(Context ctx, String detail) {
+        Intent it = new Intent(ctx, StepReminderReceiver.class).setAction(ACTION_STEP)
+                .putExtra("title", "Togli l'impasto dal frigo")
+                .putExtra("detail", detail == null ? "" : detail)
+                .putExtra("id", FRIDGE_OUT_ID);
+        return PendingIntent.getBroadcast(ctx, FRIDGE_OUT_ID, it, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     static void show(Context ctx, int id, String title, String detail) {
