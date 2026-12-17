@@ -8,6 +8,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import app.pizza.engine.ProofWeather
 import org.json.JSONObject
 import org.junit.Rule
 import org.junit.Test
@@ -23,8 +25,20 @@ class ShotApp : Application() {
         super.onCreate()
         if (!PizzaStore.exists(this)) PizzaStore.writeDefaults(this)
         val state = File(filesDir, "pizza-state.json")
-        val json = JSONObject(state.readText()).put("theme", "dark")
+        val json = JSONObject(state.readText())
+            .put("theme", "dark")
+            .put("placeMode", "city")
+            .put("placeLabel", "Roma")
+            .put("placeLat", 41.89)
+            .put("placeLon", 12.48)
+            .put("fridgeNotify", true)
+            .put("fridgeLeadMin", 15)
         state.writeText(json.toString())
+        val now = System.currentTimeMillis()
+        val samples = (0 until 80).map { i ->
+            ProofWeather.Sample(now - 3_600_000L + i * 3_600_000L, 27.0, 42.0)
+        }
+        WeatherCache.save(this, 41.89, 12.48, now, samples)
         getSharedPreferences("pizza_kotlin_meta", Context.MODE_PRIVATE)
             .edit().putString("seen", APP_VER).commit()
     }
@@ -51,12 +65,24 @@ class PizzaShots {
         out.mkdirs()
         compose.waitForIdle()
         shot(out, "impasto")
+        compose.onNode(hasText("Applica al lievito")).performScrollTo()
+        compose.waitForIdle()
+        shot(out, "impasto-meteo")
         open("Timeline")
         shot(out, "timeline")
+        compose.onNode(hasText("Applica ai tempi")).performScrollTo()
+        compose.waitForIdle()
+        shot(out, "timeline-meteo")
         open("Spesa")
         shot(out, "spesa")
         open("Altro")
         shot(out, "altro")
+        compose.onNode(hasText("Meteo lievitazione")).performScrollTo()
+        compose.waitForIdle()
+        shot(out, "altro-meteo")
+        compose.onNode(hasText("Anticipo di 15 minuti.")).performScrollTo()
+        compose.waitForIdle()
+        shot(out, "altro-frigo")
         open("Diario")
         shot(out, "diario")
     }
