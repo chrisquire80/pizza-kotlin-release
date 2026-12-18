@@ -3,6 +3,11 @@ package app.pizza.coach
 data class ChangelogRelease(val version: String, val date: String, val items: List<String>)
 
 val PIZZA_CHANGELOG = listOf(
+    ChangelogRelease("v1.7.13", "18/12/2026", listOf(
+        "Timeline intelligente: sposta la prima infornata e verifica le fasi ricalcolate.",
+        "Diario evoluto: confronti e suggerimenti basati sugli impasti che hai registrato.",
+        "Meteo più affidabile e salvataggio automatico con recupero dei dati."
+    )),
     ChangelogRelease("v1.7.12", "18/12/2026", listOf(
         "Schermata aggiornamenti e Novità coordinate con Palestra e Milan Partite.",
         "Stato della verifica e messaggi di errore più chiari; widget e notifiche con l’identità arancione di Pizza."
@@ -63,4 +68,4 @@ val PIZZA_CHANGELOG = listOf(
     ))
 )
 
-const val APP_VER = "v1.7.12"
+const val APP_VER = "v1.7.13"
