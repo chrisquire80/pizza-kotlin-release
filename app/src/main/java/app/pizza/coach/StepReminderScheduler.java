@@ -99,7 +99,7 @@ final class StepReminderScheduler {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification n = new Notification.Builder(ctx, CH)
                 .setSmallIcon(R.drawable.ic_stat_timer)
-                .setContentTitle("🍕 " + (title == null ? "Pizza" : title))
+                .setContentTitle("Pizza · " + (title == null || title.trim().isEmpty() ? "Promemoria" : title))
                 .setContentText(detail == null ? "" : detail)
                 .setAutoCancel(true).setLocalOnly(false)
                 .setColor(ctx.getColor(R.color.notif_accent)).setContentIntent(pi).build();

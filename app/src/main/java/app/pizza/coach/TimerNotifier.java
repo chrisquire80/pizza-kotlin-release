@@ -164,7 +164,7 @@ final class TimerNotifier {
         String label = p.getString("label", "Timer");
         Notification n = new Notification.Builder(ctx, doneChannel(watchOnly))
                 .setSmallIcon(R.drawable.ic_stat_timer)
-                .setContentTitle("🍕 Pronta! · " + label)
+                .setContentTitle("Pizza · Pronta! · " + label)
                 .setContentText("Timer terminato")
                 .setCategory(Notification.CATEGORY_EVENT).setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setLocalOnly(false).setAutoCancel(true)

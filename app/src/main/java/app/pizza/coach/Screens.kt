@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -36,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.input.KeyboardType
@@ -482,15 +484,31 @@ fun AltroScreen(vm: PizzaViewModel) {
     ScreenColumn {
         GroupTitle("App")
         PizzaCard {
-            CardTitle("Aggiornamento app")
-            Muted("Android: ${BuildConfig.VERSION_NAME} · Interfaccia: $APP_VER")
-            vm.update?.let { Text("Nuova versione ${it.latest} pronta.", color = LocalPizzaColors.current.accent2, fontWeight = FontWeight.Bold) }
-            BtnRow {
-                PizzaButton("Controlla aggiornamenti", { vm.checkUpdate() }, Btn.Secondary)
-                PizzaButton("✦ Novità $APP_VER", { vm.openChangelog() }, Btn.Secondary)
-                vm.update?.let { PizzaButton("Aggiorna", { vm.installUpdate() }, Btn.Primary) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Image(
+                    painter = painterResource(R.drawable.ic_pizza_brand),
+                    contentDescription = null,
+                    modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))
+                )
+                Column {
+                    CardTitle("Aggiornamento app")
+                    Muted("Versione installata")
+                    Text("Android ${BuildConfig.VERSION_NAME} · Interfaccia $APP_VER",
+                        color = LocalPizzaColors.current.fg, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
             }
-            if (vm.noticeScope == "update" && vm.notice.isNotBlank()) Notice(vm.notice)
+            when (vm.updateStatus) {
+                UpdateStatus.CHECKING -> Muted("Controllo aggiornamenti…")
+                UpdateStatus.CURRENT -> Notice("Sei già all’ultima versione")
+                UpdateStatus.AVAILABLE -> vm.update?.let { Badge("Nuova versione ${it.latest} disponibile") }
+                UpdateStatus.ERROR -> Notice("Controllo non riuscito. Riprova.", ok = false)
+            }
+            if (vm.updateInstallError) Notice("Download non riuscito. Riprova.", ok = false)
+            PizzaButton("Controlla aggiornamenti", { vm.checkUpdate() }, Btn.Primary, fill = true, modifier = Modifier.fillMaxWidth(), brandPrimary = true)
+            vm.update?.let {
+                PizzaButton("Aggiorna", { vm.installUpdate() }, Btn.Primary, fill = true, modifier = Modifier.fillMaxWidth(), brandPrimary = true)
+            }
+            PizzaButton("Novità", { vm.openChangelog() }, Btn.Secondary, fill = true, modifier = Modifier.fillMaxWidth())
         }
         PlaceCard(vm)
         PizzaCard {

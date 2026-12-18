@@ -124,6 +124,31 @@ public class PizzaNativeTest {
         assertEquals("Prossimo: Accendi \"forno\" (" + WidgetPlan.formatWhen(quotedAt) + ")", escaped.subtitle);
     }
 
+    @Test
+    public void updaterUsesNumericVersionsAndOfficialApkOnly() throws Exception {
+        org.json.JSONObject latest = new org.json.JSONObject()
+                .put("tag_name", "android-v1.7.12")
+                .put("assets", new org.json.JSONArray().put(new org.json.JSONObject()
+                        .put("browser_download_url", "https://github.com/chrisquire80/pizza-kotlin-release/releases/download/android-v1.7.12/pizza-1.7.12.apk")));
+        org.json.JSONObject available = UpdateChecker.parseRelease(latest, "1.7.9");
+        assertTrue(available.getBoolean("ok"));
+        assertTrue(available.getBoolean("hasUpdate"));
+        assertEquals("1.7.12", available.getString("latest"));
+        assertFalse(UpdateChecker.parseRelease(latest, "1.7.12").getBoolean("hasUpdate"));
+        assertFalse(UpdateChecker.parseRelease(latest, "1.7.13").getBoolean("hasUpdate"));
+        latest.put("assets", new org.json.JSONArray().put(new org.json.JSONObject()
+                .put("browser_download_url", "https://example.com/pizza-1.7.12.apk")));
+        try {
+            UpdateChecker.parseRelease(latest, "1.7.11");
+            fail("Missing official APK must be an error, not current");
+        } catch (IllegalArgumentException expected) { }
+        latest.put("tag_name", "not-a-version");
+        try {
+            UpdateChecker.parseRelease(latest, "1.7.11");
+            fail("Invalid version must be an error");
+        } catch (IllegalArgumentException expected) { }
+    }
+
     private static long local(int year, int month, int day, int hour, int minute) {
         java.util.Calendar c = java.util.Calendar.getInstance();
         c.clear();

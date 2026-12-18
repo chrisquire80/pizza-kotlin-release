@@ -252,14 +252,14 @@ private fun PizzaRoot(initialQuery: String?) {
                         }
                     ) { pad ->
                         Column(Modifier.padding(pad).fillMaxSize()) {
-                            vm.update?.let { upd ->
+                            if (vm.tab != Tab.ALTRO) vm.update?.let { upd ->
                                 PizzaCard(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                            Text("Nuova versione", color = colors.muted, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
-                                            Text(upd.latest, color = colors.accent2, fontWeight = FontWeight.ExtraBold)
+                                            Text("Nuova versione ${upd.latest} disponibile", color = colors.accent2, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.labelMedium)
+                                            if (vm.updateInstallError) Text("Download non riuscito. Riprova.", color = colors.warn, style = MaterialTheme.typography.labelSmall)
                                         }
-                                        PizzaButton("Aggiorna", { vm.installUpdate() }, Btn.Primary, compact = true)
+                                        PizzaButton("Aggiorna", { vm.installUpdate() }, Btn.Primary, compact = true, brandPrimary = true)
                                     }
                                 }
                             }
@@ -280,19 +280,27 @@ private fun PizzaRoot(initialQuery: String?) {
 
 @Composable
 private fun ChangelogDialog(onClose: () -> Unit) {
+    val colors = LocalPizzaColors.current
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Novità di Pizza") },
+        title = { Text("Novità", color = colors.fg, fontWeight = FontWeight.ExtraBold) },
+        containerColor = colors.card,
+        shape = RoundedCornerShape(20.dp),
         text = {
-            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+            Column(
+                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
                 PIZZA_CHANGELOG.forEach { rel ->
-                    Text(rel.version, fontWeight = FontWeight.Bold)
-                    rel.items.forEach { Text("• $it") }
-                    Text("")
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(rel.version, color = colors.accent2, fontWeight = FontWeight.ExtraBold)
+                        Text(rel.date, color = colors.muted, style = MaterialTheme.typography.labelMedium)
+                        rel.items.forEach { Text("• $it", color = colors.fg) }
+                    }
                 }
             }
         },
-        confirmButton = { TextButton(onClose) { Text("Ho capito") } }
+        confirmButton = { TextButton(onClose) { Text("Chiudi", color = colors.accent2) } }
     )
 }
 

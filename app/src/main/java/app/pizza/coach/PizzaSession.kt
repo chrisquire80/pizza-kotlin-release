@@ -39,6 +39,12 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     var showChangelog by mutableStateOf(false)
     var askPreset by mutableStateOf(false)
     var update by mutableStateOf<UpdateUi?>(null)
+        private set
+    var updateStatus by mutableStateOf(UpdateStatus.CHECKING)
+        private set
+    var updateInstallError by mutableStateOf(false)
+        private set
+    private var manualUpdateCheck = false
     var timer by mutableStateOf(TimerUi())
     var weighed by mutableStateOf(setOf<String>())
     var draft by mutableStateOf(DiaryDraft())
@@ -427,13 +433,19 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         publish()
     }
     fun checkUpdate() {
-        notice = "Controllo aggiornamenti…"
-        noticeScope = "update"
+        if (updateStatus == UpdateStatus.CHECKING) {
+            manualUpdateCheck = true
+            return
+        }
+        updateStatus = UpdateStatus.CHECKING
+        updateInstallError = false
+        update = null
+        manualUpdateCheck = true
         UpdateChecker.checkAsync(getApplication())
-        publish()
     }
     fun installUpdate() {
         val url = update?.apkUrl ?: return
+        updateInstallError = false
         UpdateChecker.downloadAndInstall(getApplication(), url)
     }
     fun addMulti(sec: Int, label: String) {
@@ -500,14 +512,25 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
             toast = text
             publish()
         } else if (fn == "pizzaUpdateResult") {
-            val has = o.optBoolean("hasUpdate") && o.optString("apkUrl").isNotBlank()
+            val ok = o.optBoolean("ok")
+            val has = ok && o.optBoolean("hasUpdate") && o.optString("apkUrl").isNotBlank()
             update = if (has) UpdateUi(o.optString("latest"), o.optString("apkUrl")) else null
-            if (noticeScope == "update") {
-                notice = if (has) "Nuova versione APK ${o.optString("latest")} disponibile!"
-                else "Sei già all'ultima versione (APK ${BuildConfig.VERSION_NAME} · Web $APP_VER)."
-                toast = notice
+            updateStatus = when {
+                !ok -> UpdateStatus.ERROR
+                has -> UpdateStatus.AVAILABLE
+                else -> UpdateStatus.CURRENT
             }
-            publish()
+            if (manualUpdateCheck) {
+                toast = when (updateStatus) {
+                    UpdateStatus.ERROR -> "Controllo non riuscito. Riprova."
+                    UpdateStatus.AVAILABLE -> "Nuova versione ${o.optString("latest")} disponibile"
+                    else -> "Sei già all’ultima versione"
+                }
+                manualUpdateCheck = false
+            }
+        } else if (fn == "pizzaUpdateInstallResult") {
+            updateInstallError = !o.optBoolean("ok")
+            if (updateInstallError) toast = "Download non riuscito. Riprova."
         }
     }
 
@@ -617,6 +640,7 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
 enum class Tab(val label: String) { IMPASTO("Impasto"), TIMELINE("Timeline"), SPESA("Spesa"), DIARIO("Diario"), ALTRO("Altro") }
 
 data class TimerUi(val running: Boolean = false, val leftSec: Int = 0, val totalSec: Int = 80, val label: String = "Timer", val watchOnly: Boolean = false)
+enum class UpdateStatus { CHECKING, CURRENT, AVAILABLE, ERROR }
 data class UpdateUi(val latest: String, val apkUrl: String)
 data class IslandUi(val enabled: Boolean, val permitted: Boolean)
 data class TelegramUi(val configured: Boolean, val hasToken: Boolean, val chatId: String)

@@ -403,17 +403,19 @@ fun PizzaButton(
     kind: Btn = Btn.Secondary,
     compact: Boolean = false,
     fill: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    brandPrimary: Boolean = false
 ) {
     val c = LocalPizzaColors.current
     val bg = when {
         kind == Btn.Primary && c.highContrast -> SolidColor(c.fg)
+        kind == Btn.Primary && brandPrimary -> SolidColor(c.accent2)
         kind == Btn.Primary -> Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFFDC2626)))
         kind == Btn.Secondary -> SolidColor(c.inset)
         else -> SolidColor(Color.Transparent)
     }
     val fg = when (kind) {
-        Btn.Primary -> c.onAccent
+        Btn.Primary -> if (brandPrimary && !c.highContrast) Color(0xFF171210) else c.onAccent
         Btn.Danger -> c.warn
         Btn.Ghost -> c.muted
         Btn.Secondary -> c.fg
