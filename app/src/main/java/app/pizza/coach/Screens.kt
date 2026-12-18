@@ -462,7 +462,7 @@ fun DiarioScreen(vm: PizzaViewModel) {
                     Stars(row.rating, size = 14)
                 }
                 Photo(row.photo)
-                Muted("${row.balls} × ${row.ballWeight} g · Farina ${row.flour} g (${row.flourLabel}) · Acqua ${row.water} g · LBF ${fmt(row.freshYeastG)} g")
+                Muted("${recordedDiaryPositive(row.balls)} × ${recordedDiaryPositive(row.ballWeight)} g · Farina ${recordedDiaryPositive(row.flour)} g (${row.flourLabel}) · Acqua ${recordedDiaryPositive(row.water)} g · LBF ${fmt(row.freshYeastG)} g")
                 if (row.crust > 0 || row.bake > 0 || row.digest > 0) {
                     Muted("Cornicione ${row.crust}/5 · Cottura ${row.bake}/5 · Digeribilità ${row.digest}/5")
                 }

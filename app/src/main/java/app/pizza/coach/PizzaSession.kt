@@ -187,15 +187,13 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         val planned = store.state.optJSONObject("doneStepPlannedAt") ?: JSONObject().also { store.state.put("doneStepPlannedAt", it) }
         if (done.optBoolean(id)) { done.remove(id); actual.remove(id); planned.remove(id) }
         else { done.put(id, true); actual.put(id, System.currentTimeMillis()); planned.remove(id) }
-        val saved: Any? = store.save()
-        
+        store.save()
         haptic("click"); publish()
     }
     fun resetSteps() {
         store.state.put("doneSteps", JSONObject())
         store.state.remove("doneStepAt"); store.state.remove("doneStepPlannedAt"); store.state.remove("timelineNote")
-        val saved: Any? = store.save()
-        
+        store.save()
         publish()
     }
     fun applyGf() {
@@ -243,8 +241,7 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleFridgeNotify() {
         store.state.put("fridgeNotify", !store.state.optBoolean("fridgeNotify", true))
-        val saved: Any? = store.save()
-        
+        store.save()
         haptic("tick")
         publish()
     }
@@ -1452,18 +1449,24 @@ class PizzaStore(private val ctx: Context) {
     fun diaryMessage(index: Int): String? {
         val it = diary.optJSONObject(index) ?: return null
         val note = it.optString("note")
+        fun num(key: String) = recordedDiaryValue(it.optDouble(key, Double.NaN))
+        fun positive(key: String) = recordedDiaryPositive(it.optInt(key, 0))
+        val rating = it.optInt("rating", 0).takeIf { it in 1..5 }?.let { "$it/5" } ?: "—"
         return "🍕 <b>${escape(it.optString("title"))}</b> (${escape(it.optString("dateLabel"))})\n" +
-            "💧 ${fmt(it.optDouble("hydration"))}% idro · ⏱ ${fmt(it.optDouble("totalHours"))}h (${fmt(it.optDouble("taHours"))}h TA / ${fmt(it.optDouble("tcHours"))}h frigo)\n" +
-            "🥣 ${it.optInt("balls")}×${it.optInt("ballWeight")}g · Farina ${it.optInt("flour")}g · Acqua ${it.optInt("water")}g · LDB ${fmt(it.optDouble("freshYeastG"))}g\n" +
-            "⭐ Voto: ${it.optInt("rating")}/5" + if (note.isNotBlank()) "\n📝 ${escape(note)}" else ""
+            "💧 ${num("hydration")}% idro · ⏱ ${num("totalHours")}h (${num("taHours")}h TA / ${num("tcHours")}h frigo)\n" +
+            "🥣 ${positive("balls")}×${positive("ballWeight")}g · Farina ${positive("flour")}g · Acqua ${positive("water")}g · LDB ${num("freshYeastG")}g\n" +
+            "⭐ Voto: $rating" + if (note.isNotBlank()) "\n📝 ${escape(note)}" else ""
     }
 
     fun shareCard(context: Context, index: Int) {
         val row = readDiary().find { it.index == index } ?: return
-        val card = PizzaMath.preparePizzaShareCardData(
-            row.title, null, row.dateLabel, row.balls, row.ballWeight, row.hydration, row.totalHours,
-            row.taHours, row.tcHours, row.flour, row.water, row.salt, row.freshYeastG, row.bakeTempC,
-            row.flourLabel, row.rating, row.note, APP_VER
+        val rating = row.rating.takeIf { it in 1..5 } ?: 0
+        // Historical data must not acquire the preset defaults used for new share cards.
+        val card = PizzaMath.ShareCardData(
+            row.title.take(34), row.dateLabel.uppercase(Locale.ITALY), "pizza-diario.png",
+            row.balls, row.ballWeight, row.hydration, row.totalHours, row.taHours, row.tcHours,
+            row.flour, row.water, row.salt, row.freshYeastG, row.bakeTempC,
+            row.flourLabel, rating, "★".repeat(rating) + "☆".repeat(5 - rating), row.note.take(120), APP_VER
         )
         val photo = decodeDataUrl(row.photo)
         val png = ShareCard.render(card, photo)
@@ -1585,7 +1588,7 @@ class PizzaStore(private val ctx: Context) {
             o.optString("note"), o.optString("photo"), o.optInt("balls"), o.optInt("ballWeight"),
             o.optDouble("hydration"), o.optDouble("totalHours"), o.optDouble("taHours"), o.optDouble("tcHours"),
             o.optInt("flour"), o.optInt("water"), o.optDouble("salt", Double.NaN), o.optDouble("freshYeastG", Double.NaN),
-            o.optString("flourLabel"), o.optInt("bakeTempC", 450),
+            o.optString("flourLabel"), o.optInt("bakeTempC", 0),
             canRepeatDiaryRecipe(o)
         )
     }
