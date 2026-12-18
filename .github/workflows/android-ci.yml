@@ -3,7 +3,7 @@ name: Android CI
 on:
   pull_request:
   push:
-    branches: [master]
+    branches: [prepare/ui-standard-1.7.12-v2]
 
 permissions:
   contents: read
