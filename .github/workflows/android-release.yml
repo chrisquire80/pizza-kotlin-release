@@ -1,44 +1,34 @@
-name: Android Release
-
-# Pubblica un APK firmato con la stessa chiave di Pizza (secrets PIZZA_*).
-# Non usa il keystore di debug: senza secrets il job fallisce.
+name: Pizza Kotlin Signed Release
 on:
-  workflow_dispatch:
   push:
-    tags: ["android-v*"]
-
+    branches: [release/android-1.7.13]
 permissions:
-  contents: write
+  contents: read
+concurrency:
+  group: pizza-android-1.7.13
+  cancel-in-progress: false
+
+env:
+  KOTLIN_SHA: 70725b9772281eedec81f5c796ebb14175c6b724
+  EXPECTED_VERSION: '1.7.13'
+  EXPECTED_CODE: '11'
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout pinned Kotlin source
+        uses: actions/checkout@v4
+        with:
+          repository: chrisquire80/pizza-kotlin-release
+          ref: 70725b9772281eedec81f5c796ebb14175c6b724
+          persist-credentials: false
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
-
-      - name: Require the Pizza release keystore
-        env:
-          KEYSTORE_B64: ${{ secrets.PIZZA_KEYSTORE_BASE64 }}
-          STORE_PASS: ${{ secrets.PIZZA_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.PIZZA_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.PIZZA_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          missing=""
-          [ -n "$KEYSTORE_B64" ] || missing="$missing PIZZA_KEYSTORE_BASE64"
-          [ -n "$STORE_PASS" ] || missing="$missing PIZZA_STORE_PASSWORD"
-          [ -n "$KEY_ALIAS" ] || missing="$missing PIZZA_KEY_ALIAS"
-          [ -n "$KEY_PASS" ] || missing="$missing PIZZA_KEY_PASSWORD"
-          if [ -n "$missing" ]; then
-            echo "::error::Release signing secrets are not configured on chrisquire80/pizza-kotlin:$missing. Copy PIZZA_KEYSTORE_BASE64, PIZZA_STORE_PASSWORD, PIZZA_KEY_ALIAS and PIZZA_KEY_PASSWORD from chrisquire80/pizza. This workflow does not fall back to a debug keystore."
-            exit 1
-          fi
+          java-version: '17'
 
       - name: Set up Android SDK
         run: |
@@ -58,7 +48,10 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Configure release signing
+      - name: Run Kotlin and Android unit tests
+        run: chmod +x gradlew && ./gradlew :engine:test :app:testDebugUnitTest --no-daemon
+
+      - name: Configure current Pizza signing
         env:
           KEYSTORE_B64: ${{ secrets.PIZZA_KEYSTORE_BASE64 }}
           STORE_PASS: ${{ secrets.PIZZA_STORE_PASSWORD }}
@@ -66,37 +59,76 @@ jobs:
           KEY_PASS: ${{ secrets.PIZZA_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/pizza-release.jks"
+          missing=""
+          [ -n "$KEYSTORE_B64" ] || missing="$missing PIZZA_KEYSTORE_BASE64"
+          [ -n "$STORE_PASS" ] || missing="$missing PIZZA_STORE_PASSWORD"
+          [ -n "$KEY_ALIAS" ] || missing="$missing PIZZA_KEY_ALIAS"
+          [ -n "$KEY_PASS" ] || missing="$missing PIZZA_KEY_PASSWORD"
+          if [ -n "$missing" ]; then echo "::error::Current Pizza signing secrets missing:$missing"; exit 1; fi
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/pizza-release.jks"
           printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$RUNNER_TEMP/pizza-release.jks" "$STORE_PASS" "$KEY_ALIAS" "$KEY_PASS" \
             > "$RUNNER_TEMP/signing.properties"
           echo "PIZZA_SIGNING_PROPS=$RUNNER_TEMP/signing.properties" >> "$GITHUB_ENV"
 
-      - name: Test and build signed release APK
-        run: chmod +x gradlew && ./gradlew :engine:test :app:testDebugUnitTest :app:assembleRelease --no-daemon
+      - name: Build signed APK
+        run: ./gradlew :app:assembleRelease --no-daemon
 
-      - name: Verify the APK is signed
+      - name: Remove temporary signing files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/pizza-release.jks" "$RUNNER_TEMP/signing.properties"
+
+      - name: Verify APK id, version and current signing certificate
         run: |
           set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$KOTLIN_SHA" ]
           APK=$(find app/build/outputs/apk/release -name "*.apk" ! -name "*unsigned*" | head -n 1)
-          if [ -z "$APK" ]; then
-            echo "::error::No signed release APK was produced. Refusing to publish an unsigned or debug build."
-            exit 1
-          fi
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
-          VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          [ -n "$APK" ] || { echo "::error::No signed APK"; exit 1; }
+          SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          PACKAGE=$("$AAPT" dump badging "$APK" | sed -n '/^package: /p')
+          echo "$PACKAGE"
+          [[ "$PACKAGE" == *"name='app.pizza.coach'"* && "$PACKAGE" == *"versionCode='$EXPECTED_CODE'"* && "$PACKAGE" == *"versionName='$EXPECTED_VERSION'"* ]]
+          curl -fsSL https://github.com/chrisquire80/pizza-kotlin-release/releases/download/android-v1.7.12/pizza-1.7.12.apk -o "$RUNNER_TEMP/original-pizza.apk"
+          OLD=$("$SIGNER" verify --print-certs "$RUNNER_TEMP/original-pizza.apk" | sed -n 's/.*certificate SHA-256 digest: //p')
+          NEW=$("$SIGNER" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p')
+          [ "$OLD" = "abccfba421baa535e1f21f55d9101d0ed48d80104c7bbcce11fb31de37db65bd" ] && [ "$OLD" = "$NEW" ] || { echo "::error::APK certificate differs from original Pizza 1.7.12."; exit 1; }
+          echo "Certificate matches Pizza 1.7.12: $NEW"
           mkdir -p dist
-          cp "$APK" "dist/pizza-${VER}.apk"
-          echo "VER=$VER" >> "$GITHUB_ENV"
+          cp "$APK" "dist/pizza-$EXPECTED_VERSION.apk"
+          (cd dist && sha256sum "pizza-$EXPECTED_VERSION.apk" > "pizza-$EXPECTED_VERSION.apk.sha256")
+          cat "dist/pizza-$EXPECTED_VERSION.apk.sha256"
 
-      - name: Publish GitHub Release
+      - name: Upload verified release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: pizza-standard-signed
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pizza-standard-signed
+          path: dist
+      - name: Publish native APK on current update channel
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="android-v${VER}"
-          gh release delete "$TAG" --yes || true
-          gh release create "$TAG" "dist/pizza-${VER}.apk" \
-            --title "Pizza Android ${VER}" \
-            --notes "APK nativo Kotlin firmato con la chiave di rilascio Pizza (versionCode superiore a 1.0.3, applicationId app.pizza.coach). Sostituisce l'app già installata." \
-            --latest
+          (cd dist && sha256sum -c "pizza-$EXPECTED_VERSION.apk.sha256")
+          TAG="android-v$EXPECTED_VERSION"
+          if gh release view "$TAG" --repo chrisquire80/pizza-kotlin-release >/dev/null 2>&1; then
+            echo "::error::Release already exists; refusing to overwrite it."
+            exit 1
+          fi
+          gh release create "$TAG" "dist/pizza-$EXPECTED_VERSION.apk" "dist/pizza-$EXPECTED_VERSION.apk.sha256" \
+            --repo chrisquire80/pizza-kotlin-release --target "$KOTLIN_SHA" --latest \
+            --title "Pizza Android $EXPECTED_VERSION (Kotlin)" \
+            --notes "Timeline intelligente che preserva le fasi completate e aggiorna gli avvisi, diario con confronto delle pizzate riuscite, meteo con controlli di freschezza e copertura, salvataggio atomico e recupero dei dati locali. Test, identificativo, versione e certificato verificati contro Pizza 1.7.12."
