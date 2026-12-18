@@ -447,12 +447,12 @@ fun DiarioScreen(vm: PizzaViewModel) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                     Column(Modifier.weight(1f).padding(end = 8.dp)) {
                         CardTitle(row.title)
-                        Muted("${row.dateLabel} · ${fmt(row.hydration)}% idro · ${fmt(row.totalHours)} h")
+                        Muted("${row.dateLabel} · ${recordedDiaryValue(row.hydration)}% idro · ${recordedDiaryValue(row.totalHours)} h")
                     }
                     Stars(row.rating, size = 14)
                 }
                 Photo(row.photo)
-                Muted("${recordedDiaryPositive(row.balls)} × ${recordedDiaryPositive(row.ballWeight)} g · Farina ${recordedDiaryPositive(row.flour)} g (${row.flourLabel}) · Acqua ${recordedDiaryPositive(row.water)} g · LBF ${fmt(row.freshYeastG)} g")
+                Muted("${recordedDiaryPositive(row.balls)} × ${recordedDiaryPositive(row.ballWeight)} g · Farina ${recordedDiaryPositive(row.flour)} g (${row.flourLabel}) · Acqua ${recordedDiaryPositive(row.water)} g · LBF ${recordedDiaryValue(row.freshYeastG)} g")
                 if (row.crust > 0 || row.bake > 0 || row.digest > 0) {
                     Muted("Cornicione ${row.crust}/5 · Cottura ${row.bake}/5 · Digeribilità ${row.digest}/5")
                 }

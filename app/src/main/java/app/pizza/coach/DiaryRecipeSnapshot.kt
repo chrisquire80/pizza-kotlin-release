@@ -30,3 +30,5 @@ internal fun canRepeatDiaryRecipe(row: JSONObject): Boolean {
 }
 
 internal fun recordedDiaryPositive(value: Int): String = if (value > 0) value.toString() else "—"
+
+internal fun recordedDiaryValue(value: Double): String = if (value.isFinite()) fmt(value) else "—"
