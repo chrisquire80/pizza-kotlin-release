@@ -60,6 +60,8 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     private var weatherRunning = false
     private var weatherAttemptAt = 0L
     private var checkWeatherAt = 0L
+    private var draftPending = false
+    private val draftSave = Runnable { flushDraft() }
     var persistenceNotice by mutableStateOf("")
         private set
     private var linkToast = false
@@ -464,9 +466,11 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     fun exportBackup() { store.exportBackup(getApplication()) }
     fun importBackup(text: String) {
         val ok = store.importBackup(text)
-        notice = if (ok) "Backup ripristinato con successo!" else "File JSON non valido."
+        notice = if (ok) "Backup ripristinato con successo!" else if (store.pendingSave) "Ripristino non riuscito: impossibile salvare. I dati precedenti sono rimasti intatti." else "File JSON non valido."
         noticeScope = "backup"
         if (ok) {
+            main.removeCallbacks(draftSave)
+            draftPending = false
             placeGen++
             resetForecast()
             WeatherCache.clear(getApplication())
@@ -501,8 +505,27 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteMulti(id: String) { store.deleteMulti(id); publish() }
     fun setQuery(q: String) { store.state.put("diaryQuery", q); publish() }
     fun setDiaryFilter(f: String) { store.state.put("diaryFilter", f); store.save(); haptic("tick"); publish() }
-    fun updateDraft(d: DiaryDraft) { draft = d; store.writeDraft(d); persistenceNotice = store.persistenceNotice }
+    fun updateDraft(d: DiaryDraft) {
+        draft = d
+        store.stageDraft(d)
+        draftPending = true
+        main.removeCallbacks(draftSave)
+        main.postDelayed(draftSave, 700L)
+    }
+    fun flushDraft() {
+        main.removeCallbacks(draftSave)
+        if (!draftPending) return
+        draftPending = false
+        store.save(syncNative = false)
+        persistenceNotice = store.persistenceNotice
+    }
+    override fun onCleared() {
+        flushDraft()
+        super.onCleared()
+    }
     fun saveDiary() {
+        main.removeCallbacks(draftSave)
+        draftPending = false
         store.saveDiary(draft)
         draft = DiaryDraft()
         toast = if (store.pendingSave) "Pizzata in attesa di salvataggio" else "Pizzata salvata nel diario!"
@@ -967,9 +990,8 @@ class PizzaStore(private val ctx: Context) {
         val d = state.optJSONObject("diaryDraft") ?: return DiaryDraft()
         return DiaryDraft(d.optString("title"),d.optInt("rating",5),d.optInt("crust",5),d.optInt("bake",5),d.optInt("digest",5),d.optString("note"),d.optString("photo"))
     }
-    fun writeDraft(d: DiaryDraft) {
+    fun stageDraft(d: DiaryDraft) {
         state.put("diaryDraft",JSONObject().put("title",d.title).put("rating",d.rating).put("crust",d.crust).put("bake",d.bake).put("digest",d.digest).put("note",d.note).put("photo",d.photo))
-        save(syncNative = false)
     }
 
     fun syncDerivedWeights() {
@@ -1340,8 +1362,11 @@ class PizzaStore(private val ctx: Context) {
             val oldDiary = diary
             state = newState
             diary = newDiary
-            rollBake()
-            if (!save(replaceDamaged = true)) { state = oldState; diary = oldDiary; false } else true
+            // No timer/alarm mutations before the restored state is durably written.
+            if (!save(replaceDamaged = true)) { state = oldState; diary = oldDiary; false } else {
+                if (rollBake()) save()
+                true
+            }
         } catch (_: Exception) { false }
     }
 
