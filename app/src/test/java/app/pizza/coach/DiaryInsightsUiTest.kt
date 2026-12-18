@@ -17,23 +17,23 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
 
 class DiaryInsightsFixtureApp : Application() {
     override fun onCreate() {
         super.onCreate()
         PizzaStore.writeDefaults(this)
-        val state = File(filesDir, "pizza-state.json")
-        val recipe = JSONObject(state.readText()).getJSONObject("recipe")
+        val journal = PizzaJournal(filesDir)
+        val state = requireNotNull(journal.load().data).state
+        val recipe = state.getJSONObject("recipe")
         fun entry(title: String, style: String, rating: Int, hydration: Double) = JSONObject()
             .put("title", title).put("style", style).put("rating", rating)
             .put("crust", 4).put("bake", 4).put("digest", 4)
             .put("hydration", hydration).put("totalHours", 24)
             .put("dateLabel", "Test").put("recipeSnapshot", JSONObject(recipe.toString()).put("hydration", hydration))
-        File(filesDir, "pizza-diary.json").writeText(JSONArray()
+        check(journal.write(PizzaJournal.Data(state, JSONArray()
             .put(entry("Teglia esclusa", "teglia", 5, 80.0))
             .put(entry("Prova migliore", "napoletana", 5, 69.0))
-            .put(entry("Seconda prova", "napoletana", 4, 66.0)).toString())
+            .put(entry("Seconda prova", "napoletana", 4, 66.0)))))
         getSharedPreferences("pizza_kotlin_meta", Context.MODE_PRIVATE).edit().putString("seen", APP_VER).commit()
     }
 }
@@ -44,7 +44,7 @@ class DiaryInsightsFixtureApp : Application() {
 class DiaryInsightsUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
-    private fun savedHydration() = JSONObject(File(compose.activity.filesDir, "pizza-state.json").readText())
+    private fun savedHydration() = requireNotNull(PizzaJournal(compose.activity.filesDir).load().data).state
         .getJSONObject("recipe").getDouble("hydration")
 
     @Test fun bestRecipeLoadsOnlyAfterExplicitTap() {
