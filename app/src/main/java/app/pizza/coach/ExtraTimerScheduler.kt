@@ -6,20 +6,14 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import org.json.JSONArray
-import java.io.File
 
 /** Timer paralleli della Timeline: allarmi esatti, gli stessi canali di notifica degli step. */
 object ExtraTimerScheduler {
-    private const val PREFS_FILE = "pizza-state.json"
 
     @JvmStatic
     fun rescheduleFromDisk(ctx: Context) {
-        val file = File(ctx.applicationContext.filesDir, PREFS_FILE)
-        if (!file.exists()) return
-        try {
-            val state = org.json.JSONObject(file.readText())
-            sync(ctx, state.optJSONArray("extraTimers"))
-        } catch (_: Exception) {}
+        val loaded = PizzaJournal(ctx.applicationContext.filesDir).load()
+        if (!loaded.damaged) sync(ctx, loaded.data?.state?.optJSONArray("extraTimers"))
     }
 
     fun sync(ctx: Context, timers: JSONArray?) {
@@ -61,20 +55,13 @@ class ExtraTimerReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val label = intent?.getStringExtra("label") ?: "Timer"
         val id = intent?.getStringExtra("id") ?: return
-        val file = File(context.applicationContext.filesDir, "pizza-state.json")
-        if (file.exists()) {
-            try {
-                val state = org.json.JSONObject(file.readText())
-                val arr = state.optJSONArray("extraTimers")
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val t = arr.optJSONObject(i) ?: continue
-                        if (t.optString("id") == id) t.put("done", true)
-                    }
-                    file.writeText(state.toString())
-                }
-            } catch (_: Exception) {}
-        }
+        val loaded = PizzaJournal(context.applicationContext.filesDir).load()
+        if (loaded.damaged) return
+        val arr = loaded.data?.state?.optJSONArray("extraTimers") ?: return
+        val timer = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.firstOrNull { it.optString("id") == id } ?: return
+        if (timer.optLong("endAt") > System.currentTimeMillis() + 1500L) return
+        // Completion is derived from endAt on load/tick. Do not write a competing
+        // session transaction from this receiver over a live ViewModel.
         StepReminderScheduler.show(context, 8400 + (intent.getIntExtra("slot", 0)), "Timer · $label", "Tempo scaduto")
     }
 }

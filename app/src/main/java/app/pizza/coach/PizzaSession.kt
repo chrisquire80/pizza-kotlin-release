@@ -61,6 +61,8 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     private var weatherRunning = false
     private var weatherAttemptAt = 0L
     private var checkWeatherAt = 0L
+    private var draftPending = false
+    private val draftSave = Runnable { flushDraft() }
     var persistenceNotice by mutableStateOf("")
         private set
     private var linkToast = false
@@ -185,12 +187,16 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         val planned = store.state.optJSONObject("doneStepPlannedAt") ?: JSONObject().also { store.state.put("doneStepPlannedAt", it) }
         if (done.optBoolean(id)) { done.remove(id); actual.remove(id); planned.remove(id) }
         else { done.put(id, true); actual.put(id, System.currentTimeMillis()); planned.remove(id) }
-        store.save(); store.refreshTimelineAlarms(); haptic("click"); publish()
+        val saved: Any? = store.save()
+        
+        haptic("click"); publish()
     }
     fun resetSteps() {
         store.state.put("doneSteps", JSONObject())
         store.state.remove("doneStepAt"); store.state.remove("doneStepPlannedAt"); store.state.remove("timelineNote")
-        store.save(); store.refreshTimelineAlarms(); publish()
+        val saved: Any? = store.save()
+        
+        publish()
     }
     fun applyGf() {
         val msg = store.applyGf() ?: return
@@ -228,16 +234,17 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     fun copyMacros() { copy(store.macroText()); toast = "Macro copiati!" }
     fun shareRecipe() { store.shareRecipe(getApplication()) ; haptic("click") }
     fun scheduleAlarms() {
-        store.scheduleAlarms()
-        toast = "Notifiche Timeline attive!"
-        notice = "Notifiche Android programmate per tutti gli step futuri!"
+        val ready = store.scheduleAlarms()
+        toast = if (ready) "Notifiche Timeline attive!" else "Salvataggio notifiche in attesa"
+        notice = if (ready) "Notifiche Android programmate per gli step futuri non completati!" else "Gli avvisi saranno aggiornati dopo il salvataggio."
         noticeScope = ""
         haptic("click")
     }
 
     fun toggleFridgeNotify() {
         store.state.put("fridgeNotify", !store.state.optBoolean("fridgeNotify", true))
-        store.save(); store.refreshTimelineAlarms()
+        val saved: Any? = store.save()
+        
         haptic("tick")
         publish()
     }
@@ -483,9 +490,11 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     fun exportBackup() { store.exportBackup(getApplication()) }
     fun importBackup(text: String) {
         val ok = store.importBackup(text)
-        notice = if (ok) "Backup ripristinato con successo!" else "File JSON non valido."
+        notice = if (ok) "Backup ripristinato con successo!" else if (store.pendingSave) "Ripristino non riuscito: impossibile salvare. I dati precedenti sono rimasti intatti." else "File JSON non valido."
         noticeScope = "backup"
         if (ok) {
+            main.removeCallbacks(draftSave)
+            draftPending = false
             placeGen++
             resetForecast()
             WeatherCache.clear(getApplication())
@@ -520,8 +529,27 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteMulti(id: String) { store.deleteMulti(id); publish() }
     fun setQuery(q: String) { store.state.put("diaryQuery", q); publish() }
     fun setDiaryFilter(f: String) { store.state.put("diaryFilter", f); store.save(); haptic("tick"); publish() }
-    fun updateDraft(d: DiaryDraft) { draft = d; store.writeDraft(d); persistenceNotice = store.persistenceNotice }
+    fun updateDraft(d: DiaryDraft) {
+        draft = d
+        store.stageDraft(d)
+        draftPending = true
+        main.removeCallbacks(draftSave)
+        main.postDelayed(draftSave, 700L)
+    }
+    fun flushDraft() {
+        main.removeCallbacks(draftSave)
+        if (!draftPending) return
+        draftPending = false
+        store.save(syncNative = false)
+        persistenceNotice = store.persistenceNotice
+    }
+    override fun onCleared() {
+        flushDraft()
+        super.onCleared()
+    }
     fun saveDiary() {
+        main.removeCallbacks(draftSave)
+        draftPending = false
         store.saveDiary(draft)
         draft = DiaryDraft()
         toast = if (store.pendingSave) "Pizzata in attesa di salvataggio" else "Pizzata salvata nel diario!"
@@ -1004,9 +1032,8 @@ class PizzaStore(private val ctx: Context) {
         val d = state.optJSONObject("diaryDraft") ?: return DiaryDraft()
         return DiaryDraft(d.optString("title"),d.optInt("rating",5),d.optInt("crust",5),d.optInt("bake",5),d.optInt("digest",5),d.optString("note"),d.optString("photo"))
     }
-    fun writeDraft(d: DiaryDraft) {
+    fun stageDraft(d: DiaryDraft) {
         state.put("diaryDraft",JSONObject().put("title",d.title).put("rating",d.rating).put("crust",d.crust).put("bake",d.bake).put("digest",d.digest).put("note",d.note).put("photo",d.photo))
-        save(syncNative = false)
     }
 
     fun syncDerivedWeights() {
@@ -1022,7 +1049,6 @@ class PizzaStore(private val ctx: Context) {
         state.remove("doneStepAt"); state.remove("doneStepPlannedAt"); state.remove("timelineNote")
         // A newly selected recipe is a new plan; stale alarms must not follow it.
         state.put("timelineAlarms", false)
-        StepReminderScheduler.scheduleAll(ctx, null)
     }
 
     fun setStyle(style: String) {
@@ -1221,21 +1247,23 @@ class PizzaStore(private val ctx: Context) {
         val legacy = done.keys.any { actual.optLong(it) <= 0 }
         val note = listOfNotNull(result.warning, if (legacy) "Le spunte precedenti senza orario reale mantengono l’orario pianificato." else null).joinToString(" ")
         state.put("timelineNote", note)
-        save()
-        refreshTimelineAlarms()
+        if (!save()) return "Timeline ricalcolata in memoria. Salvataggio in attesa; gli avvisi verranno aggiornati dopo il salvataggio."
         return "Timeline ricalcolata. Fasi completate e timer in corso invariati. " + note
     }
 
-    fun scheduleAlarms() {
+    fun scheduleAlarms(): Boolean {
         state.put("timelineAlarms", true)
-        save()
-        refreshTimelineAlarms()
+        if (!save()) return false
+        return true
     }
 
     fun refreshTimelineAlarms() {
         val ui = snapshot()
-        val enabled = state.optBoolean("timelineAlarms", false) || StepReminderScheduler.wasScheduled(ctx)
-        if (!enabled) return
+        val enabled = if (state.has("timelineAlarms")) state.optBoolean("timelineAlarms", false) else StepReminderScheduler.wasScheduled(ctx)
+        if (!enabled) {
+            if (StepReminderScheduler.wasScheduled(ctx)) StepReminderScheduler.scheduleAll(ctx, null)
+            return
+        }
         val skipBalling = state.optBoolean("fridgeNotify", true) && ui.timeline.any { it.id == "fridge" }
         val arr = JSONArray()
         for (st in ui.timeline) {
@@ -1462,8 +1490,11 @@ class PizzaStore(private val ctx: Context) {
             val oldDiary = diary
             state = newState
             diary = newDiary
-            rollBake()
-            if (!save(replaceDamaged = true)) { state = oldState; diary = oldDiary; false } else true
+            // No timer/alarm mutations before the restored state is durably written.
+            if (!save(replaceDamaged = true)) { state = oldState; diary = oldDiary; false } else {
+                if (rollBake()) save()
+                true
+            }
         } catch (_: Exception) { false }
     }
 
@@ -1594,7 +1625,9 @@ class PizzaStore(private val ctx: Context) {
                 }
                 val store = PizzaStore(ctx)
                 store.state = overlay(defaultState(), loaded.data.state)
+                store.diary = loaded.data.diary
                 store.syncFridgeAlarm()
+                if (store.state.optBoolean("timelineAlarms", false)) store.refreshTimelineAlarms()
             } catch (_: Exception) {
                 StepReminderScheduler.cancelFridgeOut(ctx)
             }

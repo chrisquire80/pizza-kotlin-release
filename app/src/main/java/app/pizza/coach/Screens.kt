@@ -264,6 +264,9 @@ fun TimelineScreen(vm: PizzaViewModel) {
         MeteoCard(vm, quiet = false)
         PizzaCard {
             CardTitle("Tabella di marcia · ricetta ${fmt(ui.dough.totalHours)} h")
+            val mixAt = ui.timeline.firstOrNull { it.id == "mix" }?.atMs
+            val bakeAt = ui.timeline.firstOrNull { it.id == "bake" }?.atMs
+            if (mixAt != null && bakeAt != null && bakeAt >= mixAt) Muted("Intervallo impasto → infornata: ${fmt((bakeAt-mixAt)/3600_000.0)} h")
             if (ui.timelineNote.isNotBlank()) Notice(ui.timelineNote)
             for ((index, st) in ui.timeline.withIndex()) {
                 val done = st.id in ui.done

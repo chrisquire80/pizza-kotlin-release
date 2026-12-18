@@ -24,8 +24,9 @@ class ShotApp : Application() {
     override fun onCreate() {
         super.onCreate()
         if (!PizzaStore.exists(this)) PizzaStore.writeDefaults(this)
-        val state = File(filesDir, "pizza-state.json")
-        val json = JSONObject(state.readText())
+        val journal = PizzaJournal(filesDir)
+        val stored = journal.load().data!!
+        val json = JSONObject(stored.state.toString())
             .put("theme", "dark")
             .put("placeMode", "city")
             .put("placeLabel", "Roma")
@@ -33,7 +34,7 @@ class ShotApp : Application() {
             .put("placeLon", 12.48)
             .put("fridgeNotify", true)
             .put("fridgeLeadMin", 15)
-        state.writeText(json.toString())
+        check(journal.write(PizzaJournal.Data(json, stored.diary)))
         val now = System.currentTimeMillis()
         val samples = (0 until 80).map { i ->
             ProofWeather.Sample(now - 3_600_000L + i * 3_600_000L, 27.0, 42.0)

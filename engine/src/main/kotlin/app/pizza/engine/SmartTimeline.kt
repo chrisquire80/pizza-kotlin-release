@@ -21,7 +21,9 @@ object SmartTimeline {
             val first = new[a] ?: continue
             val second = new[b] ?: continue
             if (b in completed) continue
-            val original = (old.getValue(b).atMs - old.getValue(a).atMs).coerceAtLeast(0)
+            val originalFirst = old[a] ?: continue
+            val originalSecond = old[b] ?: continue
+            val original = (originalSecond.atMs - originalFirst.atMs).coerceAtLeast(0)
             val actual = second.atMs - first.atMs
             if (actual < original && a in completed)
                 return Result(error = "L’orario anticipato accorcerebbe la fase tra ${first.title} e ${second.title} rispetto alla ricetta. Scegli un orario più tardi.")
