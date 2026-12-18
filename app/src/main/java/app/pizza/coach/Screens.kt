@@ -421,6 +421,7 @@ fun DiarioScreen(vm: PizzaViewModel) {
             PizzaButton("Salva pizzata", { vm.saveDiary() }, Btn.Primary)
             if (vm.notice.isNotBlank() && vm.tab == Tab.DIARIO) Notice(vm.notice)
         }
+        DiaryInsightsCard(vm)
         if (ui.diary.isNotEmpty()) {
             PizzaField(ui.diaryQuery, { vm.setQuery(it) }, "Cerca titolo, farina, idratazione o note", pill = true)
             PillRow {

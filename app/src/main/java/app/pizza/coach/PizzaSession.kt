@@ -737,7 +737,8 @@ data class DiaryRow(
     val crust: Int, val bake: Int, val digest: Int, val note: String, val photo: String,
     val balls: Int, val ballWeight: Int, val hydration: Double, val totalHours: Double,
     val taHours: Double, val tcHours: Double, val flour: Int, val water: Int, val salt: Double,
-    val freshYeastG: Double, val flourLabel: String, val bakeTempC: Int
+    val freshYeastG: Double, val flourLabel: String, val bakeTempC: Int,
+    val hasRecipeSnapshot: Boolean = false
 )
 data class ExtraRow(val id: String, val label: String, val remainSec: Int, val done: Boolean)
 
@@ -1341,7 +1342,8 @@ class PizzaStore(private val ctx: Context) {
             o.optString("note"), o.optString("photo"), o.optInt("balls"), o.optInt("ballWeight"),
             o.optDouble("hydration"), o.optDouble("totalHours"), o.optDouble("taHours"), o.optDouble("tcHours"),
             o.optInt("flour"), o.optInt("water"), o.optDouble("salt"), o.optDouble("freshYeastG"),
-            o.optString("flourLabel"), o.optInt("bakeTempC", 450)
+            o.optString("flourLabel"), o.optInt("bakeTempC", 450),
+            (o.optJSONObject("recipeSnapshot")?.length() ?: 0) > 0
         )
     }
 
