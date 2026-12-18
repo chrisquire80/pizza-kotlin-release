@@ -172,12 +172,16 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         val planned = store.state.optJSONObject("doneStepPlannedAt") ?: JSONObject().also { store.state.put("doneStepPlannedAt", it) }
         if (done.optBoolean(id)) { done.remove(id); actual.remove(id); planned.remove(id) }
         else { done.put(id, true); actual.put(id, System.currentTimeMillis()); planned.remove(id) }
-        store.save(); store.refreshTimelineAlarms(); haptic("click"); publish()
+        val saved: Any? = store.save()
+        if (saved != false) store.refreshTimelineAlarms()
+        haptic("click"); publish()
     }
     fun resetSteps() {
         store.state.put("doneSteps", JSONObject())
         store.state.remove("doneStepAt"); store.state.remove("doneStepPlannedAt"); store.state.remove("timelineNote")
-        store.save(); store.refreshTimelineAlarms(); publish()
+        val saved: Any? = store.save()
+        if (saved != false) store.refreshTimelineAlarms()
+        publish()
     }
     fun applyGf() {
         val msg = store.applyGf() ?: return
@@ -215,16 +219,17 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     fun copyMacros() { copy(store.macroText()); toast = "Macro copiati!" }
     fun shareRecipe() { store.shareRecipe(getApplication()) ; haptic("click") }
     fun scheduleAlarms() {
-        store.scheduleAlarms()
-        toast = "Notifiche Timeline attive!"
-        notice = "Notifiche Android programmate per tutti gli step futuri!"
+        val ready = store.scheduleAlarms()
+        toast = if (ready) "Notifiche Timeline attive!" else "Salvataggio notifiche in attesa"
+        notice = if (ready) "Notifiche Android programmate per gli step futuri non completati!" else "Gli avvisi saranno aggiornati dopo il salvataggio."
         noticeScope = ""
         haptic("click")
     }
 
     fun toggleFridgeNotify() {
         store.state.put("fridgeNotify", !store.state.optBoolean("fridgeNotify", true))
-        store.save(); store.refreshTimelineAlarms()
+        val saved: Any? = store.save()
+        if (saved != false) store.refreshTimelineAlarms()
         haptic("tick")
         publish()
     }
@@ -935,7 +940,6 @@ class PizzaStore(private val ctx: Context) {
         state.remove("doneStepAt"); state.remove("doneStepPlannedAt"); state.remove("timelineNote")
         // A newly selected recipe is a new plan; stale alarms must not follow it.
         state.put("timelineAlarms", false)
-        StepReminderScheduler.scheduleAll(ctx, null)
     }
 
     fun setStyle(style: String) {
@@ -1134,21 +1138,27 @@ class PizzaStore(private val ctx: Context) {
         val legacy = done.keys.any { actual.optLong(it) <= 0 }
         val note = listOfNotNull(result.warning, if (legacy) "Le spunte precedenti senza orario reale mantengono l’orario pianificato." else null).joinToString(" ")
         state.put("timelineNote", note)
-        save()
+        val saved: Any? = save()
+        if (saved == false) return "Timeline ricalcolata in memoria. Salvataggio in attesa; gli avvisi verranno aggiornati dopo il salvataggio."
         refreshTimelineAlarms()
         return "Timeline ricalcolata. Fasi completate e timer in corso invariati. " + note
     }
 
-    fun scheduleAlarms() {
+    fun scheduleAlarms(): Boolean {
         state.put("timelineAlarms", true)
-        save()
+        val saved: Any? = save()
+        if (saved == false) return false
         refreshTimelineAlarms()
+        return true
     }
 
     fun refreshTimelineAlarms() {
         val ui = snapshot()
-        val enabled = state.optBoolean("timelineAlarms", false) || StepReminderScheduler.wasScheduled(ctx)
-        if (!enabled) return
+        val enabled = if (state.has("timelineAlarms")) state.optBoolean("timelineAlarms", false) else StepReminderScheduler.wasScheduled(ctx)
+        if (!enabled) {
+            if (StepReminderScheduler.wasScheduled(ctx)) StepReminderScheduler.scheduleAll(ctx, null)
+            return
+        }
         val skipBalling = state.optBoolean("fridgeNotify", true) && ui.timeline.any { it.id == "fridge" }
         val arr = JSONArray()
         for (st in ui.timeline) {
