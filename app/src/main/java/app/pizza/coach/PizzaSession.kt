@@ -917,9 +917,10 @@ class PizzaStore(private val ctx: Context) {
             if (filter == "5" && row.rating < 5) return@filter false
             if (filter == "4+" && row.rating < 4) return@filter false
             if (filter == "teglia" && row.style != "teglia") return@filter false
-            if (filter == "napoletana" && row.style == "teglia") return@filter false
+            if (filter == "napoletana" && row.style !in setOf("napoletana", "tonda")) return@filter false
+            if (filter == "pala" && row.style != "pala") return@filter false
             if (query.isNotBlank()) {
-                val hit = PizzaMath.filterDiaryEntries(listOf(PizzaMath.DiaryHit(row.title, row.flourLabel, row.note, row.dateLabel, plain(row.hydration))), query)
+                val hit = PizzaMath.filterDiaryEntries(listOf(PizzaMath.DiaryHit(row.title, row.flourLabel, row.note, row.dateLabel, row.hydration.takeIf { it.isFinite() }?.let(::plain).orEmpty())), query)
                 if (hit.isEmpty()) return@filter false
             }
             true
