@@ -3,7 +3,7 @@ name: Android CI
 on:
   pull_request:
   push:
-    branches: [master]
+    branches: [verify/pizza-improvements-1.7.13-v4]
 
 permissions:
   contents: read
