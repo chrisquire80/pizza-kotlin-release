@@ -2,6 +2,7 @@ package app.pizza.coach
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -179,13 +180,11 @@ fun PizzaHeader(onQuickBake: () -> Unit) {
         Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            Modifier
-                .size(36.dp)
-                .shadow(8.dp, CircleShape, ambientColor = c.accent, spotColor = c.accent)
-                .background(Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFFF59E0B))), CircleShape),
-            contentAlignment = Alignment.Center
-        ) { Text("🍕", fontSize = 18.sp) }
+        Image(
+            painter = painterResource(R.drawable.ic_pizza_brand),
+            contentDescription = null,
+            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp))
+        )
         Column(Modifier.padding(start = 10.dp).weight(1f)) {
             Text(
                 "NAPOLETANA COACH",

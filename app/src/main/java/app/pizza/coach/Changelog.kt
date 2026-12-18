@@ -3,6 +3,9 @@ package app.pizza.coach
 data class ChangelogRelease(val version: String, val date: String, val items: List<String>)
 
 val PIZZA_CHANGELOG = listOf(
+    ChangelogRelease("v1.7.11", "18/12/2026", listOf(
+        "Nuova icona Pulcinella arancione su fondo nero, coordinata con le altre app: launcher, icona adattiva e monocromatica, intestazione e widget."
+    )),
     ChangelogRelease("v1.7.10", "Oggi", listOf(
         "Meteo lievitazione: selettore «In casa» (predefinito) vs «Esterno / Veranda» in Altro. In casa evita correzioni da esterno in inverno/estate mantenendo la T° della cucina con umidità e deriva stagionale (±1,5 °C).",
         "Orario dell'ultimo aggiornamento meteo visibile nella card (e indicazione «cache offline» senza rete).",
@@ -56,4 +59,4 @@ val PIZZA_CHANGELOG = listOf(
     ))
 )
 
-const val APP_VER = "v1.7.10"
+const val APP_VER = "v1.7.11"
