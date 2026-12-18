@@ -12,7 +12,13 @@ import java.util.Locale
 @Composable
 fun DiaryInsightsCard(vm: PizzaViewModel) {
     val ui = vm.ui
-    val styleName = if (ui.style == "teglia") "Teglia" else "Napoletana"
+    val styleName = when (ui.style) {
+        "teglia" -> "Teglia"
+        "pala" -> "Pala romana"
+        "tonda" -> "Tonda"
+        "napoletana" -> "Napoletana"
+        else -> ui.style.ifBlank { "Stile corrente" }
+    }
     val insights = diaryInsights(ui.diary.map {
         DiaryRatedBake(it.index, it.style, it.rating, it.crust, it.bake, it.digest)
     }, ui.style)

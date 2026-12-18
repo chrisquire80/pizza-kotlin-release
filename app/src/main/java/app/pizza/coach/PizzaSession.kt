@@ -1188,6 +1188,13 @@ class PizzaStore(private val ctx: Context) {
             .put("bakeTempC", recipe().bakeTempC)
             .put("flourLabel", "${d.blend.f1Name} W${d.blend.avgW}")
             .put("recipeSnapshot", JSONObject(recipeObj().toString()))
+            .put("recipeSizing", JSONObject().apply {
+                for (key in diarySizingKeys(state.optString("style"))) {
+                    if (state.has(key) && !state.isNull(key)) put(key, state.get(key))
+                }
+            })
+            .put("recipeFlourId", state.optString("flour1Id"))
+            .put("recipeYeastMode", state.optString("yeastMode"))
         val next = JSONArray().put(row)
         for (i in 0 until diary.length()) next.put(diary.get(i))
         diary = next
@@ -1203,6 +1210,18 @@ class PizzaStore(private val ctx: Context) {
     fun repeatDiary(index: Int): Boolean {
         val row = diary.optJSONObject(index) ?: return false
         val snap = row.optJSONObject("recipeSnapshot") ?: return false
+        if (!canRepeatDiaryRecipe(row)) return false
+        val sizing = row.optJSONObject("recipeSizing")
+        for (key in diarySizingKeys(row.optString("style"))) {
+            state.put(key, sizing!!.get(key))
+        }
+        val historicalFlour = row.optString("recipeFlourId").ifBlank {
+            PizzaMath.FLOUR_CATALOG.firstOrNull {
+                it.name == snap.optString("flour1Name") && it.w == snap.optInt("flour1W")
+            }?.id ?: "custom"
+        }
+        state.put("flour1Id", historicalFlour)
+        row.optString("recipeYeastMode").takeIf { it in setOf("lbf", "lsa", "lsi") }?.let { state.put("yeastMode", it) }
         val recipe = recipeObj()
         val it = snap.keys()
         while (it.hasNext()) {
@@ -1341,9 +1360,9 @@ class PizzaStore(private val ctx: Context) {
             o.optInt("rating"), o.optInt("crust"), o.optInt("bake"), o.optInt("digest"),
             o.optString("note"), o.optString("photo"), o.optInt("balls"), o.optInt("ballWeight"),
             o.optDouble("hydration"), o.optDouble("totalHours"), o.optDouble("taHours"), o.optDouble("tcHours"),
-            o.optInt("flour"), o.optInt("water"), o.optDouble("salt"), o.optDouble("freshYeastG"),
+            o.optInt("flour"), o.optInt("water"), o.optDouble("salt", Double.NaN), o.optDouble("freshYeastG", Double.NaN),
             o.optString("flourLabel"), o.optInt("bakeTempC", 450),
-            (o.optJSONObject("recipeSnapshot")?.length() ?: 0) > 0
+            canRepeatDiaryRecipe(o)
         )
     }
 

@@ -430,7 +430,8 @@ fun DiarioScreen(vm: PizzaViewModel) {
                     "5" to "⭐ 5 stelle",
                     "4+" to "🔥 4+ stelle",
                     "napoletana" to "🍕 Napoletana",
-                    "teglia" to "🟩 Teglia"
+                    "teglia" to "🟩 Teglia",
+                    "pala" to "Pala romana"
                 )
                 for ((id, label) in filters) {
                     Pill(label, ui.diaryFilter == id) { vm.setDiaryFilter(id) }
@@ -456,10 +457,11 @@ fun DiarioScreen(vm: PizzaViewModel) {
                     Muted("Cornicione ${row.crust}/5 · Cottura ${row.bake}/5 · Digeribilità ${row.digest}/5")
                 }
                 if (row.note.isNotBlank()) Text(row.note, color = LocalPizzaColors.current.fg, fontSize = 15.sp)
+                if (!row.hasRecipeSnapshot) Muted("Ricetta storica incompleta: consultabile, non ricaricabile.")
                 BtnRow {
                     PizzaButton("Card PNG 📸", { vm.shareCard(row.index) }, Btn.Primary)
                     PizzaButton("Telegram", { vm.diaryTelegram(row.index) }, Btn.Secondary)
-                    PizzaButton("Ripeti", { vm.repeatDiary(row.index) }, Btn.Secondary)
+                    if (row.hasRecipeSnapshot) PizzaButton("Ripeti", { vm.repeatDiary(row.index) }, Btn.Secondary)
                     PizzaButton("Elimina", { vm.deleteDiary(row.index) }, Btn.Danger)
                 }
             }
