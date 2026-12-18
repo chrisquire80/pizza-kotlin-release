@@ -3,7 +3,7 @@ name: Android CI
 on:
   pull_request:
   push:
-    branches: [master]
+    branches: [master, yngwie/pizza-microanimazioni-1.7.14-v2]
 
 permissions:
   contents: read
