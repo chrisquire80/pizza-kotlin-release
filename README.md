@@ -8,14 +8,16 @@ Sostituisce il wrapper WebView di Pizza (`app.pizza.coach`, Android 1.0.3) con l
 |---|---|
 | Nome | Pizza |
 | applicationId | `app.pizza.coach` |
-| versionCode | 11 |
-| versionName | 1.7.13 |
+| versionCode | 12 |
+| versionName | 1.7.14 |
 
 È un aggiornamento sul posto: stesso pacchetto della versione già installata, versionCode maggiore di 4. L'APK di rilascio va firmato con la stessa chiave (`PIZZA_KEYSTORE_BASE64`, `PIZZA_STORE_PASSWORD`, `PIZZA_KEY_ALIAS`, `PIZZA_KEY_PASSWORD`). Senza quei secret il workflow di release si ferma e non produce un APK di debug al loro posto.
 
 L'artefatto della CI sulle pull request è un APK **debug**. Non si installa sopra la Pizza già firmata in release: Android rifiuta il cambio di firma. Per aggiornare il telefono serve l'APK del workflow *Android Release*.
 
 ## Cosa c'è
+
+Riscontri visivi brevi e nativi per conferme delle fasi e timer paralleli appena terminati; le animazioni non modificano ricetta, salvataggi, timer o notifiche. In alto contrasto e con la scala animazioni Android disattivata il riscontro resta statico.
 
 Cinque sezioni, in italiano, come la PWA: **Impasto**, **Timeline**, **Spesa**, **Diario**, **Altro**.
 

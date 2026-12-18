@@ -3,6 +3,10 @@ package app.pizza.coach
 data class ChangelogRelease(val version: String, val date: String, val items: List<String>)
 
 val PIZZA_CHANGELOG = listOf(
+    ChangelogRelease("v1.7.14", "18/12/2026", listOf(
+        "Conferme delle fasi e fine dei timer paralleli con un breve riscontro visivo, senza ripetizioni alla riapertura.",
+        "Indicatore del timer più fluido; le animazioni rispettano le preferenze di accessibilità Android."
+    )),
     ChangelogRelease("v1.7.13", "18/12/2026", listOf(
         "Timeline intelligente: sposta la prima infornata e verifica le fasi ricalcolate.",
         "Diario evoluto: confronti e suggerimenti basati sugli impasti che hai registrato.",
@@ -68,4 +72,4 @@ val PIZZA_CHANGELOG = listOf(
     ))
 )
 
-const val APP_VER = "v1.7.13"
+const val APP_VER = "v1.7.14"

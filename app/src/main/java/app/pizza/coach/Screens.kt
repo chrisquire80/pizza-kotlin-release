@@ -27,6 +27,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -268,11 +270,16 @@ fun TimelineScreen(vm: PizzaViewModel) {
             val bakeAt = ui.timeline.firstOrNull { it.id == "bake" }?.atMs
             if (mixAt != null && bakeAt != null && bakeAt >= mixAt) Muted("Intervallo impasto → infornata: ${fmt((bakeAt-mixAt)/3600_000.0)} h")
             if (ui.timelineNote.isNotBlank()) Notice(ui.timelineNote)
-            for ((index, st) in ui.timeline.withIndex()) {
+            for ((index, st) in ui.timeline.withIndex()) key(st.id) {
+                var confirmation by remember { mutableStateOf(0) }
                 val done = st.id in ui.done
                 if (index > 0) Hairline()
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    CheckBox(done) { vm.toggleStep(st.id) }
+                Row(Modifier.fillMaxWidth().completionHighlight(if (done) confirmation else 0).padding(vertical = 6.dp)) {
+                    CheckBox(done) {
+                        val before = st.id in vm.ui.done
+                        vm.toggleStep(st.id)
+                        if (confirmedPhase(before, st.id in vm.ui.done, vm.persistenceNotice.isBlank())) confirmation++
+                    }
                     Column(Modifier.padding(start = 12.dp).weight(1f)) {
                         Text(
                             WidgetPlan.formatWhen(st.atMs) + if (done) (if (st.id in ui.doneStepAt) " · Confermata" else " · Pianificata") else "",
@@ -326,9 +333,12 @@ fun TimelineScreen(vm: PizzaViewModel) {
                 PizzaButton("⏳ Appretto 1h", { vm.addMulti(3600, "Appretto") }, Btn.Secondary)
             }
             if (ui.extra.isEmpty()) Muted("Nessun timer parallelo attivo.")
-            for (t in ui.extra) {
+            for (t in ui.extra) key(t.id) {
+                val edge = remember { CompletionEdge() }
+                var completion by remember { mutableStateOf(0) }
+                LaunchedEffect(t.done) { if (edge.observe(t.done)) completion++ }
                 Hairline()
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().completionHighlight(completion).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(t.label, fontWeight = FontWeight.ExtraBold, color = LocalPizzaColors.current.fg, textDecoration = if (t.remainSec == 0) TextDecoration.LineThrough else null)
                         if (t.remainSec == 0) Text("Finito!", color = LocalPizzaColors.current.ok, fontWeight = FontWeight.Bold, fontSize = 12.sp)

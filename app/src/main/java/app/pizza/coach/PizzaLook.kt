@@ -1,5 +1,7 @@
 package app.pizza.coach
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
@@ -272,7 +275,10 @@ fun TimerDock(vm: PizzaViewModel) {
     val c = LocalPizzaColors.current
     val urgent = t.leftSec in 1..15
     val shape = CardShape
-    val progress = if (t.totalSec <= 0) 0f else t.leftSec.toFloat() / t.totalSec.toFloat()
+    val targetProgress = if (t.totalSec <= 0) 0f else (t.leftSec.toFloat() / t.totalSec.toFloat()).coerceIn(0f, 1f)
+    // Only the visual ring eases between ticks; the numeric countdown remains exact.
+    val easedProgress by animateFloatAsState(targetProgress, animationSpec = tween(220), label = "Timer progress")
+    val progress = if (c.highContrast) targetProgress else easedProgress
     Column(
         Modifier
             .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -817,7 +823,7 @@ fun CheckBox(done: Boolean, onClick: () -> Unit) {
             .clip(shape)
             .background(if (done) c.ok else Color.Transparent)
             .border(2.dp, if (done) c.ok else c.line, shape)
-            .clickable(onClick = onClick),
+            .toggleable(value = done, role = Role.Checkbox, onValueChange = { onClick() }),
         contentAlignment = Alignment.Center
     ) {
         if (done) {
