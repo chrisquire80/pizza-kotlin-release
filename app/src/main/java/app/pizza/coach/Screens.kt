@@ -246,18 +246,25 @@ fun TimelineScreen(vm: PizzaViewModel) {
     var bake by remember(ui.bakeAt) { mutableStateOf(ui.bakeAt) }
     ScreenColumn {
         PizzaCard {
-            CardTitle("Quando vuoi infornare?")
-            PizzaField(bake, { bake = it }, "Prima infornata", singleLine = true)
+            CardTitle("Timeline intelligente")
+            Muted("Modifica la prima infornata per ripianificare le fasi ancora da fare. Le spunte, le dosi e i timer già avviati non cambiano.")
+            PizzaField(bake, { bake = it }, "Prima infornata · AAAA-MM-GGTHH:mm", singleLine = true)
             BtnRow {
-                PizzaButton("Imposta", { vm.setBakeAt(bake) }, Btn.Secondary)
-                PizzaButton("🔔 Attiva notifiche", { vm.scheduleAlarms() }, Btn.Primary)
+                PizzaButton("−30 min", { vm.shiftBake(-30) }, Btn.Secondary)
+                PizzaButton("+30 min", { vm.shiftBake(30) }, Btn.Secondary)
+                PizzaButton("+1 ora", { vm.shiftBake(60) }, Btn.Secondary)
+            }
+            BtnRow {
+                PizzaButton("Ricalcola", { vm.setBakeAt(bake) }, Btn.Primary)
+                PizzaButton(if (ui.timelineAlarms) "🔔 Aggiorna notifiche" else "🔔 Attiva notifiche", { vm.scheduleAlarms() }, Btn.Secondary)
                 PizzaButton("Azzera spunte", { vm.resetSteps() }, Btn.Ghost)
             }
             if (vm.notice.isNotBlank() && vm.noticeScope.isEmpty()) Notice(vm.notice)
         }
         MeteoCard(vm, quiet = false)
         PizzaCard {
-            CardTitle("Tabella di marcia (${fmt(ui.dough.totalHours)} h)")
+            CardTitle("Tabella di marcia · ricetta ${fmt(ui.dough.totalHours)} h")
+            if (ui.timelineNote.isNotBlank()) Notice(ui.timelineNote)
             for ((index, st) in ui.timeline.withIndex()) {
                 val done = st.id in ui.done
                 if (index > 0) Hairline()
@@ -265,7 +272,7 @@ fun TimelineScreen(vm: PizzaViewModel) {
                     CheckBox(done) { vm.toggleStep(st.id) }
                     Column(Modifier.padding(start = 12.dp).weight(1f)) {
                         Text(
-                            WidgetPlan.formatWhen(st.atMs),
+                            WidgetPlan.formatWhen(st.atMs) + if (done) (if (st.id in ui.doneStepAt) " · Confermata" else " · Pianificata") else "",
                             color = LocalPizzaColors.current.accent2,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 12.sp
