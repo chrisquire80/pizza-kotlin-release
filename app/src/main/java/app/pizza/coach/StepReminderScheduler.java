@@ -21,10 +21,22 @@ final class StepReminderScheduler {
     /** Fuori da 8200–8211, usati dagli step generici della timeline. */
     static final int FRIDGE_OUT_ID = 8212;
 
+    static boolean wasScheduled(Context ctx) {
+        for (int i = 0; i < 12; i++) {
+            Intent it = new Intent(ctx, StepReminderReceiver.class).setAction(ACTION_STEP);
+            if (PendingIntent.getBroadcast(ctx, 8200 + i, it, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_NO_CREATE) != null) return true;
+        }
+        return false;
+    }
+
     static void scheduleAll(Context ctx, String stepsJson) {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
-        for (int i = 0; i < 12; i++) am.cancel(stepPending(ctx, i, null, null));
+        for (int i = 0; i < 12; i++) {
+            Intent it = new Intent(ctx, StepReminderReceiver.class).setAction(ACTION_STEP);
+            PendingIntent old = PendingIntent.getBroadcast(ctx, 8200 + i, it, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_NO_CREATE);
+            if (old != null) { am.cancel(old); old.cancel(); }
+        }
         if (stepsJson == null) return;
         long now = System.currentTimeMillis();
         try {

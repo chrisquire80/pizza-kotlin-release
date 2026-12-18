@@ -17,7 +17,10 @@ object OpenMeteoClient {
 
     fun fetchForecast(lat: Double, lon: Double): List<ProofWeather.Sample>? {
         val body = get(ProofWeather.forecastUrl(lat, lon)) ?: return null
-        val samples = ProofWeather.parseHourly(body)
+        val samples = ProofWeather.parseHourly(body).filter {
+            it.atMs > 0L && it.tempC.isFinite() && it.tempC in -60.0..70.0 &&
+                it.humidityPct.isFinite() && it.humidityPct in 0.0..100.0
+        }.distinctBy { it.atMs }.sortedBy { it.atMs }
         return samples.ifEmpty { null }
     }
 

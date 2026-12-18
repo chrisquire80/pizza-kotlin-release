@@ -246,18 +246,25 @@ fun TimelineScreen(vm: PizzaViewModel) {
     var bake by remember(ui.bakeAt) { mutableStateOf(ui.bakeAt) }
     ScreenColumn {
         PizzaCard {
-            CardTitle("Quando vuoi infornare?")
-            PizzaField(bake, { bake = it }, "Prima infornata", singleLine = true)
+            CardTitle("Timeline intelligente")
+            Muted("Modifica la prima infornata per ripianificare le fasi ancora da fare. Le spunte, le dosi e i timer già avviati non cambiano.")
+            PizzaField(bake, { bake = it }, "Prima infornata · AAAA-MM-GGTHH:mm", singleLine = true)
             BtnRow {
-                PizzaButton("Imposta", { vm.setBakeAt(bake) }, Btn.Secondary)
-                PizzaButton("🔔 Attiva notifiche", { vm.scheduleAlarms() }, Btn.Primary)
+                PizzaButton("−30 min", { vm.shiftBake(-30) }, Btn.Secondary)
+                PizzaButton("+30 min", { vm.shiftBake(30) }, Btn.Secondary)
+                PizzaButton("+1 ora", { vm.shiftBake(60) }, Btn.Secondary)
+            }
+            BtnRow {
+                PizzaButton("Ricalcola", { vm.setBakeAt(bake) }, Btn.Primary)
+                PizzaButton(if (ui.timelineAlarms) "🔔 Aggiorna notifiche" else "🔔 Attiva notifiche", { vm.scheduleAlarms() }, Btn.Secondary)
                 PizzaButton("Azzera spunte", { vm.resetSteps() }, Btn.Ghost)
             }
             if (vm.notice.isNotBlank() && vm.noticeScope.isEmpty()) Notice(vm.notice)
         }
         MeteoCard(vm, quiet = false)
         PizzaCard {
-            CardTitle("Tabella di marcia (${fmt(ui.dough.totalHours)} h)")
+            CardTitle("Tabella di marcia · ricetta ${fmt(ui.dough.totalHours)} h")
+            if (ui.timelineNote.isNotBlank()) Notice(ui.timelineNote)
             for ((index, st) in ui.timeline.withIndex()) {
                 val done = st.id in ui.done
                 if (index > 0) Hairline()
@@ -265,7 +272,7 @@ fun TimelineScreen(vm: PizzaViewModel) {
                     CheckBox(done) { vm.toggleStep(st.id) }
                     Column(Modifier.padding(start = 12.dp).weight(1f)) {
                         Text(
-                            WidgetPlan.formatWhen(st.atMs),
+                            WidgetPlan.formatWhen(st.atMs) + if (done) (if (st.id in ui.doneStepAt) " · Confermata" else " · Pianificata") else "",
                             color = LocalPizzaColors.current.accent2,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 12.sp
@@ -421,6 +428,7 @@ fun DiarioScreen(vm: PizzaViewModel) {
             PizzaButton("Salva pizzata", { vm.saveDiary() }, Btn.Primary)
             if (vm.notice.isNotBlank() && vm.tab == Tab.DIARIO) Notice(vm.notice)
         }
+        DiaryInsightsCard(vm)
         if (ui.diary.isNotEmpty()) {
             PizzaField(ui.diaryQuery, { vm.setQuery(it) }, "Cerca titolo, farina, idratazione o note", pill = true)
             PillRow {
@@ -429,7 +437,8 @@ fun DiarioScreen(vm: PizzaViewModel) {
                     "5" to "⭐ 5 stelle",
                     "4+" to "🔥 4+ stelle",
                     "napoletana" to "🍕 Napoletana",
-                    "teglia" to "🟩 Teglia"
+                    "teglia" to "🟩 Teglia",
+                    "pala" to "Pala romana"
                 )
                 for ((id, label) in filters) {
                     Pill(label, ui.diaryFilter == id) { vm.setDiaryFilter(id) }
@@ -455,10 +464,11 @@ fun DiarioScreen(vm: PizzaViewModel) {
                     Muted("Cornicione ${row.crust}/5 · Cottura ${row.bake}/5 · Digeribilità ${row.digest}/5")
                 }
                 if (row.note.isNotBlank()) Text(row.note, color = LocalPizzaColors.current.fg, fontSize = 15.sp)
+                if (!row.hasRecipeSnapshot) Muted("Ricetta storica incompleta: consultabile, non ricaricabile.")
                 BtnRow {
                     PizzaButton("Card PNG 📸", { vm.shareCard(row.index) }, Btn.Primary)
                     PizzaButton("Telegram", { vm.diaryTelegram(row.index) }, Btn.Secondary)
-                    PizzaButton("Ripeti", { vm.repeatDiary(row.index) }, Btn.Secondary)
+                    if (row.hasRecipeSnapshot) PizzaButton("Ripeti", { vm.repeatDiary(row.index) }, Btn.Secondary)
                     PizzaButton("Elimina", { vm.deleteDiary(row.index) }, Btn.Danger)
                 }
             }
@@ -596,7 +606,7 @@ fun AltroScreen(vm: PizzaViewModel) {
 private fun MeteoCard(vm: PizzaViewModel, quiet: Boolean) {
     val w = vm.weather
     val s = w.suggestion
-    if (quiet && w.status != "ready") return
+    if (quiet && w.status == "off") return
     PizzaCard {
         CardTitle("Meteo fuori dal frigo")
         when {
@@ -644,7 +654,7 @@ private fun MeteoCard(vm: PizzaViewModel, quiet: Boolean) {
                     val ts = if (w.fetchedAtMs > 0L) formatWeatherTime(w.fetchedAtMs) else ""
                     val parts = buildList {
                         if (w.place.isNotBlank()) add("Luogo: ${w.place}")
-                        if (ts.isNotBlank()) add("Meteo aggiornato alle $ts" + if (w.fromCache) " (cache offline)" else "")
+                        if (ts.isNotBlank()) add("Ultima previsione delle $ts" + if (w.fromCache) " (ultima disponibile)" else "")
                     }
                     Muted(parts.joinToString(" · ") + ".")
                 }
@@ -691,6 +701,7 @@ private fun PlaceCard(vm: PizzaViewModel) {
             }, Btn.Secondary)
             if (ui.placeMode != "none") PizzaButton("Non usare il meteo", { vm.clearPlace() }, Btn.Ghost)
         }
+        if (ui.placeReady) PizzaButton("Aggiorna previsione", { vm.refreshWeather(true) }, Btn.Ghost)
         if (vm.noticeScope == "place" && vm.notice.isNotBlank()) Notice(vm.notice, ok = false)
     }
 }

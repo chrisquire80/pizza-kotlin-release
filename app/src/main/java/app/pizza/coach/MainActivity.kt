@@ -252,6 +252,11 @@ private fun PizzaRoot(initialQuery: String?) {
                         }
                     ) { pad ->
                         Column(Modifier.padding(pad).fillMaxSize()) {
+                            if (vm.persistenceNotice.isNotBlank()) {
+                                PizzaCard(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                                    Text(vm.persistenceNotice, color = colors.warn, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                             if (vm.tab != Tab.ALTRO) vm.update?.let { upd ->
                                 PizzaCard(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
