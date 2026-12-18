@@ -18,10 +18,10 @@ class TimelineFeedbackUiTest {
     @Test fun phaseCheckboxRemainsAccessibleAndConfirmedOnReturn() {
         compose.waitForIdle()
         compose.onNode(hasText("Timeline") and hasClickAction() and isSelectable()).performClick()
-        compose.onAllNodes(isToggleable()).onFirst().performScrollTo().assertIsOff().performClick()
-        compose.onAllNodes(isToggleable()).onFirst().assertIsOn()
+        compose.onNodeWithTag("phase-mix").performScrollTo().assertIsOff().performClick()
+        compose.onNodeWithTag("phase-mix").assertIsOn()
         compose.onNode(hasText("Impasto") and hasClickAction() and isSelectable()).performClick()
         compose.onNode(hasText("Timeline") and hasClickAction() and isSelectable()).performClick()
-        compose.onAllNodes(isToggleable()).onFirst().performScrollTo().assertIsOn()
+        compose.onNodeWithTag("phase-mix").performScrollTo().assertIsOn()
     }
 }

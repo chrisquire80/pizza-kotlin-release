@@ -814,11 +814,11 @@ fun Stars(value: Int, onPick: ((Int) -> Unit)? = null, size: Int = 22) {
 }
 
 @Composable
-fun CheckBox(done: Boolean, onClick: () -> Unit) {
+fun CheckBox(done: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = LocalPizzaColors.current
     val shape = RoundedCornerShape(8.dp)
     Box(
-        Modifier
+        modifier
             .size(26.dp)
             .clip(shape)
             .background(if (done) c.ok else Color.Transparent)

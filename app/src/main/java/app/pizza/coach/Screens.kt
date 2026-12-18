@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.ContextCompat
@@ -275,7 +276,7 @@ fun TimelineScreen(vm: PizzaViewModel) {
                 val done = st.id in ui.done
                 if (index > 0) Hairline()
                 Row(Modifier.fillMaxWidth().completionHighlight(if (done) confirmation else 0).padding(vertical = 6.dp)) {
-                    CheckBox(done) {
+                    CheckBox(done, Modifier.testTag("phase-${st.id}")) {
                         val before = st.id in vm.ui.done
                         vm.toggleStep(st.id)
                         if (confirmedPhase(before, st.id in vm.ui.done, vm.persistenceNotice.isBlank())) confirmation++
