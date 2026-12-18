@@ -140,6 +140,14 @@ private fun MigrationScreen(onDone: () -> Unit) {
 private fun PizzaRoot(initialQuery: String?) {
     val vm: PizzaViewModel = viewModel()
     val ui = vm.ui
+    val life = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(life, vm) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) vm.flushDraft()
+        }
+        life.addObserver(observer)
+        onDispose { life.removeObserver(observer); vm.flushDraft() }
+    }
     val snack = remember { SnackbarHostState() }
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
