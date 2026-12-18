@@ -596,7 +596,7 @@ fun AltroScreen(vm: PizzaViewModel) {
 private fun MeteoCard(vm: PizzaViewModel, quiet: Boolean) {
     val w = vm.weather
     val s = w.suggestion
-    if (quiet && w.status != "ready") return
+    if (quiet && w.status == "off") return
     PizzaCard {
         CardTitle("Meteo fuori dal frigo")
         when {
@@ -644,7 +644,7 @@ private fun MeteoCard(vm: PizzaViewModel, quiet: Boolean) {
                     val ts = if (w.fetchedAtMs > 0L) formatWeatherTime(w.fetchedAtMs) else ""
                     val parts = buildList {
                         if (w.place.isNotBlank()) add("Luogo: ${w.place}")
-                        if (ts.isNotBlank()) add("Meteo aggiornato alle $ts" + if (w.fromCache) " (cache offline)" else "")
+                        if (ts.isNotBlank()) add("Ultima previsione delle $ts" + if (w.fromCache) " (ultima disponibile)" else "")
                     }
                     Muted(parts.joinToString(" · ") + ".")
                 }
@@ -691,6 +691,7 @@ private fun PlaceCard(vm: PizzaViewModel) {
             }, Btn.Secondary)
             if (ui.placeMode != "none") PizzaButton("Non usare il meteo", { vm.clearPlace() }, Btn.Ghost)
         }
+        if (ui.placeReady) PizzaButton("Aggiorna previsione", { vm.refreshWeather(true) }, Btn.Ghost)
         if (vm.noticeScope == "place" && vm.notice.isNotBlank()) Notice(vm.notice, ok = false)
     }
 }

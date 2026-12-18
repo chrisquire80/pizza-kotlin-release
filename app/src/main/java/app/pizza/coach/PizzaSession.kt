@@ -56,10 +56,17 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     private var forecastFetchedAt: Long = 0L
     private var forecastFromCache: Boolean = false
     private var weatherGen = 0
+    private var placeGen = 0
+    private var weatherRunning = false
+    private var weatherAttemptAt = 0L
+    private var checkWeatherAt = 0L
+    var persistenceNotice by mutableStateOf("")
+        private set
     private var linkToast = false
 
     init {
         store.load()
+        draft = store.readDraft()
         val cached = WeatherCache.loadMeta(app, store.placeLat(), store.placeLon())
         if (cached != null) {
             forecastSamples = cached.samples
@@ -102,6 +109,12 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun tick() {
+        store.retrySave()
+        val now = System.currentTimeMillis()
+        if (now >= checkWeatherAt) {
+            checkWeatherAt = now + 60_000L
+            refreshWeather(false)
+        }
         val changed = store.completeExtraTimers()
         if (changed) toast = store.lastTimerToast
         readNativeTimer()
@@ -226,9 +239,12 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         }
         noticeScope = "place"
         notice = ""
+        val request = ++placeGen
         Thread({
             when (val geo = OpenMeteoClient.geocode(name)) {
                 is OpenMeteoClient.Geo.Found -> main.post {
+                    if (request != placeGen) return@post
+                    resetForecast()
                     store.setPlace("city", geo.place.label, geo.place.lat, geo.place.lon)
                     toast = "Luogo: ${geo.place.label}"
                     forecastSamples = emptyList()
@@ -237,10 +253,12 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
                     refreshWeather(true)
                 }
                 OpenMeteoClient.Geo.NotFound -> main.post {
+                    if (request != placeGen) return@post
                     noticeScope = "place"
                     notice = "Nessuna città con questo nome. Il calcolo resta quello attuale."
                 }
                 else -> main.post {
+                    if (request != placeGen) return@post
                     noticeScope = "place"
                     notice = "Meteo non raggiungibile. Riprova quando c'è rete: il calcolo non è cambiato."
                 }
@@ -249,13 +267,16 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun usePhoneLocation() {
+        val request = ++placeGen
         PlaceLocator.capture(getApplication()) { fix ->
             main.post {
+                if (request != placeGen) return@post
                 if (fix == null) {
                     noticeScope = "place"
                     notice = "Posizione non disponibile. Scrivi la città, oppure continua con la temperatura impostata."
                     return@post
                 }
+                resetForecast()
                 store.setPlace("phone", "Posizione del telefono", fix.lat, fix.lon)
                 noticeScope = "place"
                 notice = ""
@@ -269,6 +290,7 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun notePlaceDenied() {
+        placeGen++
         noticeScope = "place"
         notice = "Permesso posizione negato. Puoi scrivere la città: senza luogo il calcolo non cambia."
     }
@@ -279,8 +301,18 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         publish()
     }
 
-    fun clearPlace() {
+    private fun resetForecast() {
         weatherGen++
+        weatherRunning = false
+        weatherAttemptAt = 0L
+        forecastSamples = emptyList()
+        forecastFetchedAt = 0L
+        forecastFromCache = false
+    }
+
+    fun clearPlace() {
+        placeGen++
+        resetForecast()
         store.clearPlace()
         forecastSamples = emptyList()
         forecastFetchedAt = 0L
@@ -327,13 +359,18 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val app = getApplication<Application>()
-        if (!force && forecastSamples.isNotEmpty() && WeatherCache.isFresh(app, lat, lon)) return
+        val now = System.currentTimeMillis()
+        if (weatherRunning || (!force && now - weatherAttemptAt in 0L until 120_000L)) return
+        if (!force && forecastSamples.isNotEmpty() && WeatherCache.freshAge(forecastFetchedAt, now)) return
+        weatherRunning = true
+        weatherAttemptAt = now
         val gen = ++weatherGen
         if (forecastSamples.isEmpty()) weather = WeatherUi(status = "loading", place = label)
         Thread({
             val got = OpenMeteoClient.fetchForecast(lat, lon)
             main.post {
                 if (gen != weatherGen) return@post
+                weatherRunning = false
                 if (got == null) {
                     if (forecastSamples.isEmpty()) {
                         weather = WeatherUi(
@@ -429,7 +466,14 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         val ok = store.importBackup(text)
         notice = if (ok) "Backup ripristinato con successo!" else "File JSON non valido."
         noticeScope = "backup"
-        if (ok) TimerNotifier.setWatchOnly(getApplication(), store.state.optBoolean("watchOnly"))
+        if (ok) {
+            placeGen++
+            resetForecast()
+            WeatherCache.clear(getApplication())
+            draft = store.readDraft()
+            TimerNotifier.setWatchOnly(getApplication(), store.state.optBoolean("watchOnly"))
+            refreshWeather(true)
+        }
         publish()
     }
     fun checkUpdate() {
@@ -457,12 +501,12 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteMulti(id: String) { store.deleteMulti(id); publish() }
     fun setQuery(q: String) { store.state.put("diaryQuery", q); publish() }
     fun setDiaryFilter(f: String) { store.state.put("diaryFilter", f); store.save(); haptic("tick"); publish() }
-    fun updateDraft(d: DiaryDraft) { draft = d }
+    fun updateDraft(d: DiaryDraft) { draft = d; store.writeDraft(d); persistenceNotice = store.persistenceNotice }
     fun saveDiary() {
         store.saveDiary(draft)
         draft = DiaryDraft()
-        toast = "Pizzata salvata nel diario!"
-        notice = "Pizzata salvata nel diario!"
+        toast = if (store.pendingSave) "Pizzata in attesa di salvataggio" else "Pizzata salvata nel diario!"
+        notice = toast.orEmpty()
         noticeScope = ""
         haptic("heavy")
         publish()
@@ -480,7 +524,7 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         val msg = store.diaryMessage(index) ?: return
         telegram(msg, "diary")
     }
-    fun setPhoto(dataUrl: String) { draft = draft.copy(photo = dataUrl) }
+    fun setPhoto(dataUrl: String) { updateDraft(draft.copy(photo = dataUrl)) }
 
     private fun telegram(text: String, kind: String) {
         val st = telegramStatus()
@@ -544,6 +588,7 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun publish() {
+        persistenceNotice = store.persistenceNotice
         store.syncDerivedWeights()
         ui = store.snapshot()
         readNativeTimer()
@@ -559,11 +604,13 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         if (!granted) return
         val age = System.currentTimeMillis() - store.state.optLong("placeFixAt", 0L)
         if (age < 6 * 3_600_000L && store.state.has("placeLat")) return
+        val request = placeGen
         PlaceLocator.capture(app) { fix ->
             if (fix == null) return@capture
             main.post {
-                if (store.state.optString("placeMode", "none") != "phone") return@post
+                if (request != placeGen || store.state.optString("placeMode", "none") != "phone") return@post
                 val same = store.placeLat() == fix.lat && store.placeLon() == fix.lon
+                if (!same) resetForecast()
                 store.setPlace("phone", "Posizione del telefono", fix.lat, fix.lon)
                 publish()
                 if (!same) refreshWeather(true)
@@ -578,6 +625,10 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
             weather = WeatherUi()
             return
         }
+        if (forecastSamples.isNotEmpty() && !WeatherCache.usableAge(forecastFetchedAt, System.currentTimeMillis())) {
+            weather = WeatherUi(status = "unavailable", place = label, note = "Previsione troppo vecchia: uso la temperatura impostata.")
+            return
+        }
         if (forecastSamples.isEmpty()) {
             weather = if (weather.status == "loading") weather.copy(place = label)
             else WeatherUi(
@@ -588,15 +639,17 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val indoor = store.weatherIndoor()
-        val suggestion = ProofWeather.suggest(
+        val estimate = ProofWeather.suggest(
             store.currentInput(),
             forecastSamples,
             ProofWeather.ambientWindows(ui.timeline),
             indoor = indoor
         )
+        val suggestion = estimate?.takeIf { it.coverage >= 0.75 }
         val note = when {
+            estimate != null && suggestion == null -> "Previsione parziale: non propongo correzioni; uso la temperatura impostata."
             suggestion == null -> "Previsione insufficiente per le ore a temperatura ambiente: uso la temperatura impostata."
-            suggestion.coverage < 0.6 -> "La previsione copre solo una parte delle ore fuori dal frigo."
+            suggestion.coverage < 0.99 -> "La previsione copre gran parte delle ore fuori dal frigo (non tutte)."
             else -> ""
         }
         weather = WeatherUi(
@@ -742,21 +795,31 @@ data class DiaryRow(
 data class ExtraRow(val id: String, val label: String, val remainSec: Int, val done: Boolean)
 
 class PizzaStore(private val ctx: Context) {
-    private val stateFile = File(ctx.filesDir, "pizza-state.json")
-    private val diaryFile = File(ctx.filesDir, "pizza-diary.json")
+    private val journal = PizzaJournal(ctx.filesDir)
+    var persistenceNotice = ""
+        private set
+    var pendingSave = false
+        private set
+    private var lastSaveAttempt = 0L
+    private var damaged = false
+    private var recovered = false
     lateinit var state: JSONObject
     private lateinit var diary: JSONArray
     var lastTimerToast: String? = null
 
     fun load() {
-        state = if (stateFile.exists()) overlay(defaultState(), JSONObject(stateFile.readText())) else defaultState()
-        diary = if (diaryFile.exists()) JSONArray(diaryFile.readText()) else JSONArray()
-        val rolled = rollBake()
-        if (rolled || !stateFile.exists()) save()
-        else {
-            syncWidget()
-            syncFridgeAlarm()
+        val loaded = journal.load()
+        damaged = loaded.damaged
+        recovered = loaded.recovered
+        state = overlay(defaultState(), loaded.data?.state ?: JSONObject())
+        diary = loaded.data?.diary ?: JSONArray()
+        if (damaged) {
+            persistenceNotice = "Dati locali danneggiati: salvataggi sospesi, ripristina un backup in Altro. Gli originali non vengono sovrascritti."
+            return
         }
+        if (recovered) persistenceNotice = "Recuperata la copia locale precedente. Verifica gli ultimi cambiamenti."
+        rollBake()
+        save()
     }
 
     fun snapshot(): AppUi {
@@ -877,14 +940,36 @@ class PizzaStore(private val ctx: Context) {
         )
     }
 
-    fun save() {
+    fun save(replaceDamaged: Boolean = false, syncNative: Boolean = true): Boolean {
         syncDerivedWeights()
         state.remove("tab")
-        stateFile.writeText(state.toString())
-        diaryFile.writeText(diary.toString())
-        syncWidget()
-        ExtraTimerScheduler.sync(ctx, state.optJSONArray("extraTimers"))
-        syncFridgeAlarm()
+        lastSaveAttempt = System.currentTimeMillis()
+        if ((damaged && !replaceDamaged) || !journal.write(PizzaJournal.Data(state, diary), replaceDamaged)) {
+            pendingSave = true
+            if (!damaged) persistenceNotice = "Salvataggio non riuscito: modifiche ancora in memoria. Riprovo automaticamente."
+            return false
+        }
+        damaged = false
+        pendingSave = false
+        persistenceNotice = if (recovered) "Recuperata la copia locale precedente. Verifica gli ultimi cambiamenti." else ""
+        if (syncNative) {
+            runCatching { syncWidget() }
+            runCatching { ExtraTimerScheduler.sync(ctx, state.optJSONArray("extraTimers")) }
+            runCatching { syncFridgeAlarm() }
+        }
+        return true
+    }
+
+    fun retrySave() {
+        if (pendingSave && !damaged && System.currentTimeMillis() - lastSaveAttempt >= 5000L) save()
+    }
+    fun readDraft(): DiaryDraft {
+        val d = state.optJSONObject("diaryDraft") ?: return DiaryDraft()
+        return DiaryDraft(d.optString("title"),d.optInt("rating",5),d.optInt("crust",5),d.optInt("bake",5),d.optInt("digest",5),d.optString("note"),d.optString("photo"))
+    }
+    fun writeDraft(d: DiaryDraft) {
+        state.put("diaryDraft",JSONObject().put("title",d.title).put("rating",d.rating).put("crust",d.crust).put("bake",d.bake).put("digest",d.digest).put("note",d.note).put("photo",d.photo))
+        save(syncNative = false)
     }
 
     fun syncDerivedWeights() {
@@ -1190,6 +1275,7 @@ class PizzaStore(private val ctx: Context) {
         val next = JSONArray().put(row)
         for (i in 0 until diary.length()) next.put(diary.get(i))
         diary = next
+        state.remove("diaryDraft")
         save()
     }
 
@@ -1247,11 +1333,15 @@ class PizzaStore(private val ctx: Context) {
     fun importBackup(text: String): Boolean {
         return try {
             val parsed = JSONObject(text)
-            if (parsed.has("state")) state = overlay(defaultState(), parsed.getJSONObject("state"))
-            if (parsed.optJSONArray("diary") != null) diary = parsed.getJSONArray("diary")
+            if (!parsed.has("state") || !parsed.has("diary")) return false
+            val newState = overlay(defaultState(), parsed.getJSONObject("state"))
+            val newDiary = parsed.getJSONArray("diary")
+            val oldState = state
+            val oldDiary = diary
+            state = newState
+            diary = newDiary
             rollBake()
-            save()
-            true
+            if (!save(replaceDamaged = true)) { state = oldState; diary = oldDiary; false } else true
         } catch (_: Exception) { false }
     }
 
@@ -1364,18 +1454,19 @@ class PizzaStore(private val ctx: Context) {
     }
 
     companion object {
-        fun exists(ctx: Context) = File(ctx.filesDir, "pizza-state.json").exists()
+        fun exists(ctx: Context) = PizzaJournal(ctx.filesDir).exists()
 
         @JvmStatic
         fun rescheduleFridgeFromDisk(ctx: Context) {
             try {
-                val file = File(ctx.filesDir, "pizza-state.json")
-                if (!file.exists()) {
+                val journal = PizzaJournal(ctx.filesDir)
+                val loaded = journal.load()
+                if (!journal.exists() || loaded.damaged || loaded.data == null) {
                     StepReminderScheduler.cancelFridgeOut(ctx)
                     return
                 }
                 val store = PizzaStore(ctx)
-                store.state = JSONObject(file.readText())
+                store.state = overlay(defaultState(), loaded.data.state)
                 store.syncFridgeAlarm()
             } catch (_: Exception) {
                 StepReminderScheduler.cancelFridgeOut(ctx)
