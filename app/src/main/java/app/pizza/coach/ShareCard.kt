@@ -50,7 +50,7 @@ object ShareCard {
         c.drawCircle(92f, 106f, 16f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#EF4444") })
         c.drawText("PIZZA", 124f, 118f, title.apply { textSize = 40f })
         c.drawText(card.dateLabel, 124f, 156f, small)
-        val pill = "${plain(card.hydration)}% IDRO"
+        val pill = "${recordedDiaryValue(card.hydration)}% IDRO"
         val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 28f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD); textAlign = Paint.Align.CENTER }
         val pw = maxOf(220f, pillPaint.measureText(pill) + 54f)
         val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#EF4444") }
@@ -78,10 +78,10 @@ object ShareCard {
             130f
         } else 80f
         val kpis = listOf(
-            Triple("MATURAZIONE", "${plain(card.totalHours)}h", "${plain(card.taHours)}h TA · ${plain(card.tcHours)}h frigo"),
-            Triple("PANETTI", "${card.balls} × ${card.ballWeight}g", card.flourLabel),
-            Triple("FORNO", "${card.bakeTempC} °C", "Alta temperatura"),
-            Triple("LIEVITO FRESCO", "${plain(card.freshYeastG)} g", "Farina ${card.flour}g · Acqua ${card.water}g")
+            Triple("MATURAZIONE", "${recordedDiaryValue(card.totalHours)}h", "${recordedDiaryValue(card.taHours)}h TA · ${recordedDiaryValue(card.tcHours)}h frigo"),
+            Triple("PANETTI", "${recordedDiaryPositive(card.balls)} × ${recordedDiaryPositive(card.ballWeight)}g", card.flourLabel),
+            Triple("FORNO", "${recordedDiaryPositive(card.bakeTempC)} °C", if (card.bakeTempC > 0) "Temperatura registrata" else "Dato non registrato"),
+            Triple("LIEVITO FRESCO", "${recordedDiaryValue(card.freshYeastG)} g", "Farina ${recordedDiaryPositive(card.flour)}g · Acqua ${recordedDiaryPositive(card.water)}g")
         )
         val gw = (w - 152 - 24) / 2f
         val gh = 148f
