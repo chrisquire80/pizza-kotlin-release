@@ -552,7 +552,7 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         toast = if (store.pendingSave) "Pizzata in attesa di salvataggio" else "Pizzata salvata nel diario!"
         notice = toast.orEmpty()
         noticeScope = ""
-        haptic("heavy")
+        haptic(if (store.pendingSave) "click" else "heavy")
         publish()
     }
     fun deleteDiary(index: Int) { store.deleteDiary(index); publish() }
