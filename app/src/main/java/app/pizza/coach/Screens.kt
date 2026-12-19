@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -276,7 +279,7 @@ fun TimelineScreen(vm: PizzaViewModel) {
                 val done = st.id in ui.done
                 if (index > 0) Hairline()
                 Row(Modifier.fillMaxWidth().completionHighlight(if (done) confirmation else 0).padding(vertical = 6.dp)) {
-                    CheckBox(done, Modifier.testTag("phase-${st.id}")) {
+                    CheckBox(done, Modifier.testTag("phase-${st.id}"), label = "Fase: ${st.title}") {
                         val before = st.id in vm.ui.done
                         vm.toggleStep(st.id)
                         if (confirmedPhase(before, st.id in vm.ui.done, vm.persistenceNotice.isBlank())) confirmation++
@@ -350,7 +353,7 @@ fun TimelineScreen(vm: PizzaViewModel) {
                         fontWeight = FontWeight.Black,
                         fontSize = 18.sp
                     )
-                    PizzaButton("×", { vm.deleteMulti(t.id) }, Btn.Ghost, compact = true)
+                    PizzaButton("×", { vm.deleteMulti(t.id) }, Btn.Ghost, compact = true, accessibilityLabel = "Elimina timer ${t.label} (×)")
                 }
             }
         }
@@ -391,7 +394,7 @@ fun SpesaScreen(vm: PizzaViewModel) {
                 val done = it.name in ui.shopChecked
                 Hairline()
                 Row(
-                    Modifier.fillMaxWidth().clickable { vm.shopCheck(it.name) }.padding(vertical = 10.dp),
+                    Modifier.fillMaxWidth().toggleable(value = done, role = Role.Checkbox, onValueChange = { _ -> vm.shopCheck(it.name) }).heightIn(min = 48.dp).padding(vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -431,16 +434,16 @@ fun DiarioScreen(vm: PizzaViewModel) {
             PizzaField(draft.title, { vm.updateDraft(draft.copy(title = it)) }, "Titolo")
             Text("Valutazione", color = LocalPizzaColors.current.muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Stars(draft.rating, onPick = { vm.updateDraft(draft.copy(rating = it)) })
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SubRate("Cornicione", draft.crust, { vm.updateDraft(draft.copy(crust = it)) }, Modifier.weight(1f))
-                SubRate("Cottura", draft.bake, { vm.updateDraft(draft.copy(bake = it)) }, Modifier.weight(1f))
-                SubRate("Digeribilità", draft.digest, { vm.updateDraft(draft.copy(digest = it)) }, Modifier.weight(1f))
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SubRate("Cornicione", draft.crust, { vm.updateDraft(draft.copy(crust = it)) }, Modifier.fillMaxWidth())
+                SubRate("Cottura", draft.bake, { vm.updateDraft(draft.copy(bake = it)) }, Modifier.fillMaxWidth())
+                SubRate("Digeribilità", draft.digest, { vm.updateDraft(draft.copy(digest = it)) }, Modifier.fillMaxWidth())
             }
             PizzaField(draft.note, { vm.updateDraft(draft.copy(note = it)) }, "Note", singleLine = false, minLines = 2)
             PizzaButton("Foto pizza", { picker.launch("image/*") }, Btn.Secondary)
             Photo(draft.photo)
             PizzaButton("Salva pizzata", { vm.saveDiary() }, Btn.Primary)
-            if (vm.notice.isNotBlank() && vm.tab == Tab.DIARIO) Notice(vm.notice)
+            if (vm.notice.isNotBlank() && vm.tab == Tab.DIARIO) Notice(vm.notice, ok = vm.persistenceNotice.isBlank())
         }
         DiaryInsightsCard(vm)
         if (ui.diary.isNotEmpty()) {
@@ -749,7 +752,7 @@ private fun SubRate(label: String, value: Int, onPick: (Int) -> Unit, modifier: 
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(label.uppercase(), color = c.muted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.3.sp)
-        Stars(value, onPick, size = 14)
+        Stars(value, onPick, size = 14, label = label)
     }
 }
 
