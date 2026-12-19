@@ -31,6 +31,7 @@ class NativeAccessibilityUiTest {
         compose.onNodeWithContentDescription("Aumenta Idratazione (+)")
             .performScrollTo().assertHasClickAction().assertTouchTarget()
             .performClick()
+        compose.onNodeWithContentDescription("Riduci Idratazione (−)").performScrollTo().performClick()
     }
 
     @Test fun phaseCheckboxHasLabelAndTouchTarget() {
@@ -39,6 +40,6 @@ class NativeAccessibilityUiTest {
         compose.onNodeWithTag("phase-mix").performScrollTo()
             .assertTouchTarget()
             .assert(hasContentDescription("Fase:", substring = true))
-            .assertIsOff().performClick().assertIsOn()
+            .assertIsOff().performClick().assertIsOn().performClick().assertIsOff()
     }
 }
