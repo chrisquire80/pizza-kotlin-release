@@ -24,6 +24,10 @@ class DiaryInsightsFixtureApp : Application() {
         PizzaStore.writeDefaults(this)
         val journal = PizzaJournal(filesDir)
         val state = requireNotNull(journal.load().data).state
+        // The shared fixture starts with an unconfirmed timeline regardless of test order.
+        state.remove("doneSteps")
+        state.remove("doneStepAt")
+        state.remove("doneStepPlannedAt")
         val recipe = state.getJSONObject("recipe")
         fun entry(title: String, style: String, rating: Int, hydration: Double) = JSONObject()
             .put("title", title).put("style", style).put("rating", rating)
