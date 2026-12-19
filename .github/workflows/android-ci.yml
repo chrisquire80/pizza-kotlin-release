@@ -3,7 +3,7 @@ name: Android CI
 on:
   pull_request:
   push:
-    branches: [master]
+    branches: [verify/pizza-accessibility-1.7.15-v4]
 
 permissions:
   contents: read
@@ -40,6 +40,18 @@ jobs:
 
       - name: Test and build debug APK
         run: chmod +x gradlew && ./gradlew :engine:test :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - name: Print test failures
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          for p in glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml'):
+              for t in ET.parse(p).getroot().findall('testcase'):
+                  f = t.find('failure')
+                  if f is not None:
+                      print(t.attrib, f.attrib, f.text)
+          PY
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
