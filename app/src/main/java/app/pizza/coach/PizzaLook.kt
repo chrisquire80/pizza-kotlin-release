@@ -10,6 +10,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -49,7 +51,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -98,14 +103,14 @@ fun pizzaColors(dark: Boolean, highContrast: Boolean): PizzaColors {
             line = Color.White.copy(alpha = 0.10f),
             fg = Color(0xFFFAF7F2),
             muted = Color(0xFFFAF7F2).copy(alpha = 0.62f),
-            accent = Color(0xFFEF4444),
+            accent = Color(0xFFF87171),
             accent2 = Color(0xFFF59E0B),
             ok = Color(0xFF4ADE80),
             warn = Color(0xFFF87171),
             bar = Color(0xF214100E),
             inset = Color(0xFF241C18),
             field = Color(0xFF120E0C),
-            onAccent = Color.White,
+            onAccent = BrandAmberInk,
             deltaPos = Color(0xFF4ADE80),
             deltaNeg = Color(0xFFFB923C),
             highContrast = false,
@@ -118,21 +123,26 @@ fun pizzaColors(dark: Boolean, highContrast: Boolean): PizzaColors {
             line = Color(0xFF1C1410).copy(alpha = 0.12f),
             fg = Color(0xFF1C1410),
             muted = Color(0xFF1C1410).copy(alpha = 0.62f),
-            accent = Color(0xFFDC2626),
-            accent2 = Color(0xFFD97706),
-            ok = Color(0xFF15803D),
-            warn = Color(0xFFDC2626),
+            accent = Color(0xFFB91C1C),
+            accent2 = Color(0xFF8F4300),
+            ok = Color(0xFF116A31),
+            warn = Color(0xFFB91C1C),
             bar = Color(0xF2FAF6F0),
             inset = Color(0xFFF4EDE4),
             field = Color.White,
             onAccent = Color.White,
-            deltaPos = Color(0xFF15803D),
+            deltaPos = Color(0xFF116A31),
             deltaNeg = Color(0xFFC2410C),
             highContrast = false,
             dark = false
         )
     }
 }
+
+internal val PrimaryRedStart = Color(0xFFDC2626)
+internal val PrimaryRedEnd = Color(0xFFB91C1C)
+internal val BrandAmberFill = Color(0xFFF59E0B)
+internal val BrandAmberInk = Color(0xFF171210)
 
 val LocalPizzaColors = staticCompositionLocalOf { pizzaColors(dark = true, highContrast = false) }
 
@@ -249,20 +259,22 @@ fun PizzaTabBar(selected: Tab, onSelect: (Tab) -> Unit) {
                         when {
                             !on -> SolidColor(Color.Transparent)
                             c.highContrast -> SolidColor(c.fg)
-                            else -> Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFFDC2626)))
+                            else -> Brush.linearGradient(listOf(PrimaryRedStart, PrimaryRedEnd))
                         }
                     )
                     .selectable(selected = on, role = Role.Tab, onClick = { onSelect(tab) })
+                    .defaultMinSize(minHeight = 48.dp)
                     .padding(vertical = 7.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(icon, fontSize = 16.sp)
                 Text(
                     tab.label,
-                    color = if (on) c.onAccent else c.muted,
+                    color = if (on) (if (c.highContrast) c.onAccent else Color.White) else c.muted,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1
+                    textAlign = TextAlign.Center,
+                    maxLines = 2
                 )
             }
         }
@@ -314,10 +326,10 @@ fun TimerDock(vm: PizzaViewModel) {
             Modifier.fillMaxWidth().padding(top = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            PizzaButton("−15s", { vm.adjustTimer(-15) }, Btn.Ghost, compact = true, fill = true, modifier = Modifier.weight(1f))
-            PizzaButton("+15s", { vm.adjustTimer(15) }, Btn.Ghost, compact = true, fill = true, modifier = Modifier.weight(1f))
-            PizzaButton(if (t.watchOnly) "Watch ON" else "Watch", { vm.toggleWatch() }, Btn.Ghost, compact = true, fill = true, modifier = Modifier.weight(1.3f))
-            PizzaButton("Stop", { vm.stopTimer() }, Btn.Danger, compact = true, fill = true, modifier = Modifier.weight(1f))
+            PizzaButton("−15s", { vm.adjustTimer(-15) }, Btn.Ghost, compact = true, fill = true, modifier = Modifier.weight(1f), accessibilityLabel = "Riduci timer di 15 secondi (−15s)")
+            PizzaButton("+15s", { vm.adjustTimer(15) }, Btn.Ghost, compact = true, fill = true, modifier = Modifier.weight(1f), accessibilityLabel = "Aumenta timer di 15 secondi (+15s)")
+            PizzaButton(if (t.watchOnly) "Watch ON" else "Watch", { vm.toggleWatch() }, Btn.Ghost, compact = true, fill = true, modifier = Modifier.weight(1.3f), accessibilityLabel = if (t.watchOnly) "Watch ON: solo orologio attivo" else "Watch: solo orologio disattivato")
+            PizzaButton("Stop", { vm.stopTimer() }, Btn.Danger, compact = true, fill = true, modifier = Modifier.weight(1f), accessibilityLabel = "Stop timer")
         }
     }
 }
@@ -410,18 +422,23 @@ fun PizzaButton(
     compact: Boolean = false,
     fill: Boolean = false,
     modifier: Modifier = Modifier,
-    brandPrimary: Boolean = false
+    brandPrimary: Boolean = false,
+    accessibilityLabel: String? = null
 ) {
     val c = LocalPizzaColors.current
     val bg = when {
         kind == Btn.Primary && c.highContrast -> SolidColor(c.fg)
-        kind == Btn.Primary && brandPrimary -> SolidColor(c.accent2)
-        kind == Btn.Primary -> Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFFDC2626)))
+        kind == Btn.Primary && brandPrimary -> SolidColor(BrandAmberFill)
+        kind == Btn.Primary -> Brush.linearGradient(listOf(PrimaryRedStart, PrimaryRedEnd))
         kind == Btn.Secondary -> SolidColor(c.inset)
         else -> SolidColor(Color.Transparent)
     }
     val fg = when (kind) {
-        Btn.Primary -> if (brandPrimary && !c.highContrast) Color(0xFF171210) else c.onAccent
+        Btn.Primary -> when {
+            c.highContrast -> c.onAccent
+            brandPrimary -> BrandAmberInk
+            else -> Color.White
+        }
         Btn.Danger -> c.warn
         Btn.Ghost -> c.muted
         Btn.Secondary -> c.fg
@@ -432,14 +449,8 @@ fun PizzaButton(
         else -> c.line
     }
     Box(modifier, contentAlignment = Alignment.Center) {
-        Text(
-            text,
-            color = fg,
-            fontWeight = FontWeight.ExtraBold,
-            fontSize = if (compact) 12.sp else 14.sp,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            modifier = Modifier
+        Box(
+            Modifier
                 .then(if (fill) Modifier.fillMaxWidth() else Modifier)
                 .then(
                     if (kind == Btn.Primary && !c.highContrast)
@@ -449,9 +460,20 @@ fun PizzaButton(
                 .clip(BtnShape)
                 .background(bg)
                 .border(1.dp, border, BtnShape)
-                .clickable(onClick = onClick)
-                .padding(horizontal = if (compact) 8.dp else 14.dp, vertical = if (compact) 8.dp else 11.dp)
-        )
+                .clickable(role = Role.Button, onClick = onClick)
+                .then(if (accessibilityLabel != null) Modifier.semantics { contentDescription = accessibilityLabel } else Modifier)
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .padding(horizontal = if (compact) 8.dp else 14.dp, vertical = if (compact) 8.dp else 11.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text,
+                color = fg,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = if (compact) 12.sp else 14.sp,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }
 
@@ -479,7 +501,8 @@ fun Pill(text: String, on: Boolean, onClick: () -> Unit) {
             .clip(PillShape)
             .background(if (on) c.accent else c.card)
             .border(1.dp, if (on) c.accent else c.line, PillShape)
-            .clickable(onClick = onClick)
+            .selectable(selected = on, role = Role.RadioButton, onClick = onClick)
+            .heightIn(min = 48.dp)
             .padding(horizontal = 14.dp, vertical = 8.dp)
     )
 }
@@ -516,7 +539,8 @@ fun Segment(options: List<Pair<String, Boolean>>, onPick: (Int) -> Unit) {
                 modifier = Modifier
                     .clip(item)
                     .background(if (on) c.accent else Color.Transparent)
-                    .clickable { onPick(i) }
+                    .selectable(selected = on, role = Role.RadioButton, onClick = { onPick(i) })
+                    .heightIn(min = 48.dp)
                     .padding(horizontal = 12.dp, vertical = 7.dp)
             )
         }
@@ -550,7 +574,8 @@ fun StyleTabs(style: String, onPick: (String) -> Unit) {
                     .weight(1f)
                     .clip(item)
                     .background(if (on) c.accent else Color.Transparent)
-                    .clickable { onPick(id) }
+                    .selectable(selected = on, role = Role.RadioButton, onClick = { onPick(id) })
+                    .heightIn(min = 48.dp)
                     .padding(vertical = 10.dp)
             )
         }
@@ -581,7 +606,7 @@ fun Stepper(label: String, value: String, minus: () -> Unit, plus: () -> Unit, w
             Modifier.fillMaxWidth().padding(top = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            StepBtn("−", minus)
+            StepBtn("−", "Riduci $label (−)", minus)
             Text(
                 value,
                 color = if (warn) c.warn else c.fg,
@@ -592,22 +617,23 @@ fun Stepper(label: String, value: String, minus: () -> Unit, plus: () -> Unit, w
                 style = Tabular,
                 modifier = Modifier.weight(1f)
             )
-            StepBtn("+", plus)
+            StepBtn("+", "Aumenta $label (+)", plus)
         }
     }
 }
 
 @Composable
-private fun StepBtn(glyph: String, onClick: () -> Unit) {
+private fun StepBtn(glyph: String, label: String, onClick: () -> Unit) {
     val c = LocalPizzaColors.current
     val shape = RoundedCornerShape(10.dp)
     Box(
         Modifier
-            .size(34.dp)
+            .size(48.dp)
             .clip(shape)
             .background(c.card)
             .border(1.dp, c.line, shape)
-            .clickable(onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center
     ) {
         Text(glyph, color = c.fg, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
@@ -616,11 +642,14 @@ private fun StepBtn(glyph: String, onClick: () -> Unit) {
 
 @Composable
 fun StepGrid(cells: List<@Composable () -> Unit>) {
-    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        for (row in cells.chunked(2)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                Box(Modifier.weight(1f)) { row[0]() }
-                Box(Modifier.weight(1f)) { if (row.size > 1) row[1]() }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth < 340.dp || LocalDensity.current.fontScale > 1.15f) 1 else 2
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            for (row in cells.chunked(columns)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    row.forEach { cell -> Box(Modifier.weight(1f)) { cell() } }
+                    if (row.size < columns) Box(Modifier.weight(1f))
+                }
             }
         }
     }
@@ -635,7 +664,8 @@ fun DoseChip(label: String, value: String, on: Boolean, highlight: Boolean, onCl
             .clip(shape)
             .background(if (on) c.ok.copy(alpha = 0.14f) else c.inset)
             .border(1.dp, if (on) c.ok.copy(alpha = 0.7f) else c.line, shape)
-            .clickable(onClick = onClick)
+            .toggleable(value = on, role = Role.Checkbox, onValueChange = { onClick() })
+            .heightIn(min = 48.dp)
             .padding(vertical = 8.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -749,7 +779,7 @@ fun PizzaField(
         textStyle = TextStyle(color = c.fg, fontSize = 15.sp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = c.accent,
-            unfocusedBorderColor = c.line,
+            unfocusedBorderColor = c.muted,
             focusedContainerColor = c.field,
             unfocusedContainerColor = c.field,
             cursorColor = c.accent,
@@ -799,40 +829,47 @@ fun SelectField(label: String, options: List<Pair<String, String>>, selected: St
 }
 
 @Composable
-fun Stars(value: Int, onPick: ((Int) -> Unit)? = null, size: Int = 22) {
-    val amber = if (LocalPizzaColors.current.highContrast) LocalPizzaColors.current.fg else Color(0xFFF59E0B)
-    Row {
+fun Stars(value: Int, onPick: ((Int) -> Unit)? = null, size: Int = 22, label: String = "Valutazione") {
+    val amber = LocalPizzaColors.current.accent2
+    Row(horizontalArrangement = Arrangement.spacedBy(1.dp),
+        modifier = if (onPick == null) Modifier.semantics { contentDescription = "$label: $value su 5" } else Modifier) {
         for (i in 1..5) {
-            Text(
-                if (i <= value) "★" else "☆",
-                color = amber,
-                fontSize = size.sp,
-                modifier = if (onPick == null) Modifier else Modifier.clickable { onPick(i) }.padding(horizontal = 1.dp)
-            )
+            if (onPick == null) Text(if (i <= value) "★" else "☆", color = amber, fontSize = size.sp)
+            else Box(
+                Modifier.size(48.dp)
+                    .selectable(selected = i == value, role = Role.RadioButton, onClick = { onPick(i) })
+                    .semantics { contentDescription = "$label: $i su 5" },
+                contentAlignment = Alignment.Center
+            ) { Text(if (i <= value) "★" else "☆", color = amber, fontSize = size.sp) }
         }
     }
 }
 
 @Composable
-fun CheckBox(done: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun CheckBox(done: Boolean, modifier: Modifier = Modifier, label: String, onClick: () -> Unit) {
     val c = LocalPizzaColors.current
     val shape = RoundedCornerShape(8.dp)
     Box(
         modifier
-            .size(26.dp)
-            .clip(shape)
-            .background(if (done) c.ok else Color.Transparent)
-            .border(2.dp, if (done) c.ok else c.line, shape)
-            .toggleable(value = done, role = Role.Checkbox, onValueChange = { onClick() }),
+            .size(48.dp)
+            .toggleable(value = done, role = Role.Checkbox, onValueChange = { onClick() })
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center
     ) {
-        if (done) {
-            val mark = when {
-                c.highContrast -> c.bg
-                c.dark -> Color(0xFF0B0807)
-                else -> Color.White
+        Box(
+            Modifier.size(26.dp).clip(shape)
+                .background(if (done) c.ok else Color.Transparent)
+                .border(2.dp, if (done) c.ok else c.muted, shape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (done) {
+                val mark = when {
+                    c.highContrast -> c.bg
+                    c.dark -> Color(0xFF0B0807)
+                    else -> Color.White
+                }
+                Text("✓", color = mark, fontWeight = FontWeight.Black, fontSize = 14.sp)
             }
-            Text("✓", color = mark, fontWeight = FontWeight.Black, fontSize = 14.sp)
         }
     }
 }
