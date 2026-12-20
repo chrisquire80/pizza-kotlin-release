@@ -274,17 +274,27 @@ fun TimelineScreen(vm: PizzaViewModel) {
             val bakeAt = ui.timeline.firstOrNull { it.id == "bake" }?.atMs
             if (mixAt != null && bakeAt != null && bakeAt >= mixAt) Muted("Intervallo impasto → infornata: ${fmt((bakeAt-mixAt)/3600_000.0)} h")
             if (ui.timelineNote.isNotBlank()) Notice(ui.timelineNote)
+            // Follow the displayed recipe order, not the clock or the last tap.
+            val nextPhaseId = ui.timeline.firstOrNull { it.id !in ui.done }?.id
+            if (ui.timeline.isNotEmpty() && nextPhaseId == null) Muted("Tutte le fasi sono spuntate.")
             for ((index, st) in ui.timeline.withIndex()) key(st.id) {
                 var confirmation by remember { mutableStateOf(0) }
                 val done = st.id in ui.done
                 if (index > 0) Hairline()
-                Row(Modifier.fillMaxWidth().completionHighlight(if (done) confirmation else 0).padding(vertical = 6.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().testTag("timeline-row-${st.id}")
+                        .completionHighlight(if (done) confirmation else 0).padding(vertical = 6.dp)
+                ) {
                     CheckBox(done, Modifier.testTag("phase-${st.id}"), label = "Fase: ${st.title}") {
                         val before = st.id in vm.ui.done
                         vm.toggleStep(st.id)
                         if (confirmedPhase(before, st.id in vm.ui.done, vm.persistenceNotice.isBlank())) confirmation++
                     }
                     Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                        if (st.id == nextPhaseId) {
+                            Badge("Prossima fase")
+                            Spacer(Modifier.height(4.dp))
+                        }
                         Text(
                             WidgetPlan.formatWhen(st.atMs) + if (done) (if (st.id in ui.doneStepAt) " · Confermata" else " · Pianificata") else "",
                             color = LocalPizzaColors.current.accent2,
