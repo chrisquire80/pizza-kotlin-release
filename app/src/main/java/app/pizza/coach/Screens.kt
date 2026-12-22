@@ -250,7 +250,66 @@ fun ImpastoScreen(vm: PizzaViewModel) {
 fun TimelineScreen(vm: PizzaViewModel) {
     val ui = vm.ui
     var bake by remember(ui.bakeAt) { mutableStateOf(ui.bakeAt) }
+    // A single selection, shared by the focus card and the checklist.
+    // Order is the displayed recipe order, not the clock or last tap.
+    val nextPhase = ui.timeline.firstOrNull { it.id !in ui.done }
+    var focusConfirmation by remember { mutableStateOf(0) }
+
+    fun togglePhase(id: String): Boolean {
+        val before = id in vm.ui.done
+        val previousNext = vm.ui.timeline.firstOrNull { it.id !in vm.ui.done }?.id
+        vm.toggleStep(id)
+        val confirmed = confirmedPhase(before, id in vm.ui.done, vm.persistenceNotice.isBlank())
+        val followingNext = vm.ui.timeline.firstOrNull { it.id !in vm.ui.done }?.id
+        // Explicit successful completion of the current phase only. Reopen,
+        // replan, undo, out-of-order checklist taps and failed saves do not pulse.
+        if (confirmed && previousNext == id && followingNext != id) focusConfirmation++
+        return confirmed
+    }
+
     ScreenColumn {
+        PizzaCard(
+            modifier = Modifier.testTag("timeline-focus-${nextPhase?.id ?: if (ui.timeline.isEmpty()) "empty" else "complete"}"),
+            hero = true
+        ) {
+            Column(
+                Modifier.fillMaxWidth().completionHighlight(focusConfirmation),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                when {
+                    nextPhase != null -> {
+                        CardTitle("Prossima fase da completare")
+                        Text(nextPhase.title, color = LocalPizzaColors.current.fg,
+                            fontWeight = FontWeight.ExtraBold, fontSize = 23.sp)
+                        Text(WidgetPlan.formatWhen(nextPhase.atMs), color = LocalPizzaColors.current.accent2,
+                            fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Muted(nextPhase.detail)
+                        PizzaButton(
+                            "Segna come fatta",
+                            {
+                                // A stale event from an already-completed card
+                                // must never undo a spunta or skip another phase.
+                                if (vm.ui.timeline.firstOrNull { it.id !in vm.ui.done }?.id == nextPhase.id)
+                                    togglePhase(nextPhase.id)
+                            },
+                            Btn.Primary,
+                            fill = true,
+                            accessibilityLabel = "Segna come fatta: ${nextPhase.title}"
+                        )
+                        Muted("Le fasi successive restano pianificate.")
+                    }
+                    ui.timeline.isNotEmpty() -> {
+                        CardTitle("Stato della timeline")
+                        if (vm.persistenceNotice.isBlank()) Notice("Tutte le fasi sono spuntate.")
+                        else Muted("Tutte le fasi sono spuntate in memoria; verifica il salvataggio.")
+                    }
+                    else -> {
+                        CardTitle("Timeline intelligente")
+                        Muted("Nessuna fase pianificata. Imposta la prima infornata qui sotto.")
+                    }
+                }
+            }
+        }
         PizzaCard {
             CardTitle("Timeline intelligente")
             Muted("Modifica la prima infornata per ripianificare le fasi ancora da fare. Le spunte, le dosi e i timer già avviati non cambiano.")
@@ -274,9 +333,7 @@ fun TimelineScreen(vm: PizzaViewModel) {
             val bakeAt = ui.timeline.firstOrNull { it.id == "bake" }?.atMs
             if (mixAt != null && bakeAt != null && bakeAt >= mixAt) Muted("Intervallo impasto → infornata: ${fmt((bakeAt-mixAt)/3600_000.0)} h")
             if (ui.timelineNote.isNotBlank()) Notice(ui.timelineNote)
-            // Follow the displayed recipe order, not the clock or the last tap.
-            val nextPhaseId = ui.timeline.firstOrNull { it.id !in ui.done }?.id
-            if (ui.timeline.isNotEmpty() && nextPhaseId == null) Muted("Tutte le fasi sono spuntate.")
+            val nextPhaseId = nextPhase?.id
             for ((index, st) in ui.timeline.withIndex()) key(st.id) {
                 var confirmation by remember { mutableStateOf(0) }
                 val done = st.id in ui.done
@@ -286,9 +343,7 @@ fun TimelineScreen(vm: PizzaViewModel) {
                         .completionHighlight(if (done) confirmation else 0).padding(vertical = 6.dp)
                 ) {
                     CheckBox(done, Modifier.testTag("phase-${st.id}"), label = "Fase: ${st.title}") {
-                        val before = st.id in vm.ui.done
-                        vm.toggleStep(st.id)
-                        if (confirmedPhase(before, st.id in vm.ui.done, vm.persistenceNotice.isBlank())) confirmation++
+                        if (togglePhase(st.id)) confirmation++
                     }
                     Column(Modifier.padding(start = 12.dp).weight(1f)) {
                         if (st.id == nextPhaseId) {
