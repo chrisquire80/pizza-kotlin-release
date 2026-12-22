@@ -21,11 +21,12 @@ class TimelineFocusUiTest {
         compose.waitForIdle()
         Settings.Global.putFloat(compose.activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
         compose.onNode(hasText("Timeline") and hasClickAction() and isSelectable()).performClick()
-        try {
-            compose.onNodeWithTag("timeline-focus-mix").assertExists().assertIsDisplayed()
-        } catch (e: AssertionError) {
-            throw AssertionError(e.message + "\\n" + compose.onRoot(useUnmergedTree = true).printToString(), e)
-        }
+        // Some Robolectric activities share a persisted fixture from an earlier
+        // test. Start a clean synthetic timeline through the real reset action.
+        compose.onNode(hasText("Azzera spunte") and hasClickAction()).performScrollTo().performClick()
+        compose.onNode(hasText("Impasto") and hasClickAction() and isSelectable()).performClick()
+        compose.onNode(hasText("Timeline") and hasClickAction() and isSelectable()).performClick()
+        compose.onNodeWithTag("timeline-focus-mix").assertIsDisplayed()
 
         // The large, labelled action remains accessible on a narrow phone.
         compose.onNode(hasText("Segna come fatta") and hasClickAction()).performScrollTo()

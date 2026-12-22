@@ -253,7 +253,12 @@ fun TimelineScreen(vm: PizzaViewModel) {
     // A single selection, shared by the focus card and the checklist.
     // Order is the displayed recipe order, not the clock or last tap.
     val nextPhase = ui.timeline.firstOrNull { it.id !in ui.done }
+    val focusKey = nextPhase?.id ?: if (ui.timeline.isEmpty()) "empty" else "complete"
     var focusConfirmation by remember { mutableStateOf(0) }
+    var pulseTarget by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(focusKey, vm.persistenceNotice) {
+        if (pulseTarget != focusKey || vm.persistenceNotice.isNotBlank()) pulseTarget = null
+    }
 
     fun togglePhase(id: String): Boolean {
         val before = id in vm.ui.done
@@ -263,17 +268,24 @@ fun TimelineScreen(vm: PizzaViewModel) {
         val followingNext = vm.ui.timeline.firstOrNull { it.id !in vm.ui.done }?.id
         // Explicit successful completion of the current phase only. Reopen,
         // replan, undo, out-of-order checklist taps and failed saves do not pulse.
-        if (confirmed && previousNext == id && followingNext != id) focusConfirmation++
+        if (confirmed && previousNext == id && followingNext != id) {
+            focusConfirmation++
+            pulseTarget = followingNext ?: "complete"
+        } else {
+            pulseTarget = null
+        }
         return confirmed
     }
 
     ScreenColumn {
         PizzaCard(
-            modifier = Modifier.testTag("timeline-focus-${nextPhase?.id ?: if (ui.timeline.isEmpty()) "empty" else "complete"}"),
+            modifier = Modifier.testTag("timeline-focus-$focusKey"),
             hero = true
         ) {
             Column(
-                Modifier.fillMaxWidth().completionHighlight(focusConfirmation),
+                Modifier.fillMaxWidth().completionHighlight(
+                    if (pulseTarget == focusKey && vm.persistenceNotice.isBlank()) focusConfirmation else 0
+                ),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 when {
