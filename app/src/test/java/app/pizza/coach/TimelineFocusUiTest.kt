@@ -21,7 +21,11 @@ class TimelineFocusUiTest {
         compose.waitForIdle()
         Settings.Global.putFloat(compose.activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
         compose.onNode(hasText("Timeline") and hasClickAction() and isSelectable()).performClick()
-        compose.onNodeWithTag("timeline-focus-mix").assertIsDisplayed()
+        try {
+            compose.onNodeWithTag("timeline-focus-mix").assertExists().assertIsDisplayed()
+        } catch (e: AssertionError) {
+            throw AssertionError(e.message + "\\n" + compose.onRoot(useUnmergedTree = true).printToString(), e)
+        }
 
         // The large, labelled action remains accessible on a narrow phone.
         compose.onNode(hasText("Segna come fatta") and hasClickAction()).performScrollTo()
