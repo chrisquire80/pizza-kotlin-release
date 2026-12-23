@@ -20,8 +20,8 @@ android {
         applicationId = "app.pizza.coach"
         minSdk = 26
         targetSdk = 36
-        versionCode = 15
-        versionName = "1.7.17"
+        versionCode = 16
+        versionName = "1.7.18"
     }
     buildFeatures {
         compose = true

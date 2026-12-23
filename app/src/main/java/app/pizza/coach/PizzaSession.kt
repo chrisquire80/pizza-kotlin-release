@@ -16,6 +16,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import app.pizza.engine.PizzaMath
+import app.pizza.engine.Tray
+import app.pizza.engine.validTrays
 import app.pizza.engine.ProofWeather
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,6 +50,11 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     private var manualUpdateCheck = false
     var timer by mutableStateOf(TimerUi())
     var weighed by mutableStateOf(setOf<String>())
+        private set
+    private val weighPrefs = app.getSharedPreferences("pizza_preparation_focus", Context.MODE_PRIVATE)
+    private var weighScope: String? = null
+    var weighNotice by mutableStateOf<String?>(null)
+        private set
     var draft by mutableStateOf(DiaryDraft())
     var notice by mutableStateOf("")
     var noticeScope by mutableStateOf("")
@@ -138,6 +145,16 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         publish()
     }
 
+    fun applyTrays(trays: List<Tray>): Boolean {
+        val saved = store.applyTrays(trays)
+        if (saved) {
+            weighed = emptySet()
+            haptic("click")
+        }
+        publish()
+        return saved
+    }
+
     fun applyPreset(id: String) {
         store.applyPreset(id)
         haptic("click")
@@ -158,6 +175,10 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         store.save(); haptic("tick"); publish()
     }
     fun setFlour(id: String) { store.setFlour(id); publish() }
+    fun savePersonalFlour(flour: PersonalFlour): Boolean = store.savePersonalFlour(flour).also { publish() }
+    fun deletePersonalFlour(id: String): Boolean = store.deletePersonalFlour(id).also { publish() }
+    fun usePersonalFlour(id: String, slot: Int): Boolean = store.usePersonalFlour(id, slot).also { publish() }
+
     fun setTopping(id: String) { store.state.put("nutrTopping", id); store.save(); publish() }
     fun setCompare(id: String) { store.state.put("comparePresetId", id); store.save(); publish() }
     fun setBakeAt(value: String) {
@@ -178,8 +199,36 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         store.save()
     }
     fun toggleWeigh(key: String) {
-        weighed = if (key in weighed) weighed - key else weighed + key
-        haptic("click")
+        if (key !in ui.weighableKeys()) return
+        val next = if (key in weighed) weighed - key else weighed + key
+        if (saveWeighed(next)) {
+            weighed = next
+            haptic("click")
+        }
+    }
+    fun confirmWeigh(key: String) {
+        if (key !in weighed) toggleWeigh(key)
+    }
+    fun clearWeighed() {
+        if (saveWeighed(emptySet())) {
+            weighed = emptySet()
+            haptic("click")
+        }
+    }
+    private fun saveWeighed(next: Set<String>): Boolean {
+        val saved = weighPrefs.edit().putString("scope", weighScope).putStringSet("weighed", next).commit()
+        weighNotice = if (saved) null else "Pesatura non salvata. Riprova."
+        return saved
+    }
+    private fun reconcileWeighed() {
+        val scope = ui.preparationScope()
+        if (weighScope == scope) return
+        val restore = weighScope == null && weighPrefs.getString("scope", null) == scope
+        weighed = if (restore) weighPrefs.getStringSet("weighed", emptySet()).orEmpty().toSet()
+                .intersect(ui.weighableKeys())
+        else emptySet()
+        weighScope = scope
+        if (!restore) saveWeighed(emptySet())
     }
     fun toggleStep(id: String) {
         val done = store.state.optJSONObject("doneSteps") ?: JSONObject().also { store.state.put("doneSteps", it) }
@@ -230,7 +279,13 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun shopTelegram() { telegram(store.shopText(), "shop") }
     fun copyMacros() { copy(store.macroText()); toast = "Macro copiati!" }
-    fun shareRecipe() { store.shareRecipe(getApplication()) ; haptic("click") }
+    fun shareRecipe() {
+        if (ui.dough.trays.isNotEmpty()) {
+            toast = "Link non disponibile per teglie diverse: puoi salvare un preset o nel Diario."
+            return
+        }
+        store.shareRecipe(getApplication()); haptic("click")
+    }
     fun scheduleAlarms() {
         val ready = store.scheduleAlarms()
         toast = if (ready) "Notifiche Timeline attive!" else "Salvataggio notifiche in attesa"
@@ -635,6 +690,7 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         persistenceNotice = store.persistenceNotice
         store.syncDerivedWeights()
         ui = store.snapshot()
+        reconcileWeighed()
         readNativeTimer()
         if (linkToast) linkToast = false
         applyForecastToWeather()
@@ -755,6 +811,7 @@ data class AppUi(
     val style: String = "napoletana",
     val presetId: String = "stg24",
     val flour1Id: String = "caputo_pizzeria",
+    val personalFlours: List<PersonalFlour> = emptyList(),
     val yeastMode: String = "lbf",
     val yeastCode: String = "LBF",
     val yeastName: String = "Fresco",
@@ -782,6 +839,7 @@ data class AppUi(
     val palaDensity: Double = 0.55,
     val temp: Map<String, String> = emptyMap(),
     val presetsCustom: List<Triple<String, String, Boolean>> = emptyList(),
+    val customPresetStyles: Map<String, String> = emptyMap(),
     val warnings: List<String> = emptyList(),
     val flourWarn: String? = null,
     val dough: PizzaMath.Dough = PizzaMath.calculateDough(),
@@ -838,7 +896,8 @@ data class DiaryRow(
     val balls: Int, val ballWeight: Int, val hydration: Double, val totalHours: Double,
     val taHours: Double, val tcHours: Double, val flour: Int, val water: Int, val salt: Double,
     val freshYeastG: Double, val flourLabel: String, val bakeTempC: Int,
-    val hasRecipeSnapshot: Boolean = false
+    val hasRecipeSnapshot: Boolean = false,
+    val trays: List<Tray> = emptyList()
 )
 data class ExtraRow(val id: String, val label: String, val remainSec: Int, val done: Boolean)
 
@@ -940,6 +999,7 @@ class PizzaStore(private val ctx: Context) {
             style = style,
             presetId = state.optString("presetId", "stg24"),
             flour1Id = flourId,
+            personalFlours = readPersonalFlours(),
             yeastMode = ym,
             yeastCode = code,
             yeastName = name,
@@ -967,6 +1027,7 @@ class PizzaStore(private val ctx: Context) {
             palaDensity = state.optDouble("palaDensity", 0.55),
             temp = temp,
             presetsCustom = customs.map { Triple(it.id, it.name, it.id == state.optString("presetId")) },
+            customPresetStyles = customs.associate { it.id to it.style },
             warnings = warns,
             flourWarn = PizzaMath.checkFlourFit(flourId, d),
             dough = d,
@@ -1034,6 +1095,25 @@ class PizzaStore(private val ctx: Context) {
         state.put("diaryDraft",JSONObject().put("title",d.title).put("rating",d.rating).put("crust",d.crust).put("bake",d.bake).put("digest",d.digest).put("note",d.note).put("photo",d.photo))
     }
 
+    fun applyTrays(trays: List<Tray>): Boolean {
+        if (state.optString("style") != "teglia" || (trays.isNotEmpty() && !trays.validTrays())) return false
+        val previousState = JSONObject(state.toString())
+        val wasPending = pendingSave
+        val previousNotice = persistenceNotice
+        val previousSaveAttempt = lastSaveAttempt
+        if (trays.isEmpty()) recipeObj().remove("mixedTrays")
+        else recipeObj().put("mixedTrays", traysJson(trays))
+        // Preserve the established recipe, checklist and scheduled times.
+        if (save()) return true
+        // Do not queue an unconfirmed editor draft for the automatic retry.
+        state = previousState
+        pendingSave = wasPending
+        lastSaveAttempt = previousSaveAttempt
+        persistenceNotice = "Teglie non applicate: salvataggio non riuscito. La ricetta precedente resta attiva." +
+            if (previousNotice.isNotBlank()) " $previousNotice" else ""
+        return false
+    }
+
     fun syncDerivedWeights() {
         val recipe = recipeObj()
         when (state.optString("style")) {
@@ -1050,7 +1130,7 @@ class PizzaStore(private val ctx: Context) {
     }
 
     fun setStyle(style: String) {
-        if (state.optString("style") != style) resetTimelineForRecipe()
+        if (state.optString("style") != style) { resetTimelineForRecipe(); recipeObj().remove("mixedTrays") }
         state.put("style", style)
         val recipe = recipeObj()
         when (style) {
@@ -1101,6 +1181,48 @@ class PizzaStore(private val ctx: Context) {
             }
         }
         save()
+    }
+
+    fun readPersonalFlours(): List<PersonalFlour> = PersonalFlour.fromJson(state.optJSONArray("personalFlours"))
+
+    fun savePersonalFlour(flour: PersonalFlour): Boolean {
+        val valid = PersonalFlour.validated(flour.id, flour.brand, flour.type, flour.name, flour.w.toString())
+            ?: return false
+        val entries = readPersonalFlours().toMutableList()
+        val index = entries.indexOfFirst { it.id == valid.id }
+        if (index >= 0) entries[index] = valid
+        else {
+            if (entries.size >= PersonalFlour.MAX_CATALOG) return false
+            entries.add(valid)
+        }
+        state.put("personalFlours", PersonalFlour.toJson(entries))
+        return save()
+    }
+
+    fun deletePersonalFlour(id: String): Boolean {
+        val entries = readPersonalFlours()
+        if (entries.none { it.id == id }) return false
+        state.put("personalFlours", PersonalFlour.toJson(entries.filterNot { it.id == id }))
+        return save()
+    }
+
+    fun usePersonalFlour(id: String, slot: Int): Boolean {
+        val flour = readPersonalFlours().firstOrNull { it.id == id } ?: return false
+        val recipe = recipeObj()
+        when (slot) {
+            1 -> {
+                // Personal W is not a gluten-free certification or a built-in nutrition record.
+                state.put("flour1Id", "custom")
+                recipe.put("flour1Name", flour.label).put("flour1W", flour.w)
+            }
+            2 -> {
+                val builtIn = PizzaMath.FLOUR_CATALOG.find { it.id == state.optString("flour1Id") }
+                if (builtIn?.glutenFree == true || recipe.optInt("flour1Pct", 100) >= 100) return false
+                recipe.put("flour2Name", flour.label).put("flour2W", flour.w)
+            }
+            else -> return false
+        }
+        return save()
     }
 
     fun setFlour(id: String) {
@@ -1188,11 +1310,12 @@ class PizzaStore(private val ctx: Context) {
     fun macroText(): String {
         val ui = snapshot()
         val n = ui.nutrition
-        return "Pizza ${n.toppingLabel}: ${n.perPizza.kcal} kcal (Carbo ${n.perPizza.carbs}g · Prot ${n.perPizza.protein}g · Grassi ${n.perPizza.fat}g)"
+        return (if (ui.dough.trays.isNotEmpty()) "Media per teglia · " else "") + "Pizza ${n.toppingLabel}: ${n.perPizza.kcal} kcal (Carbo ${n.perPizza.carbs}g · Prot ${n.perPizza.protein}g · Grassi ${n.perPizza.fat}g)"
     }
 
     fun shareRecipe(context: Context) {
         val recipe = recipe()
+        if (recipe.trays.isNotEmpty()) return
         val q = PizzaMath.encodeRecipeParams(
             state.optString("style"), recipe.toInput(), state.optString("flour1Id", "custom"), yeastMode(),
             state.optDouble("tegliaW", 40.0), state.optDouble("tegliaD", 30.0), state.optDouble("tegliaDensity", 0.65)
@@ -1400,6 +1523,7 @@ class PizzaStore(private val ctx: Context) {
             .put("bakeTempC", recipe().bakeTempC)
             .put("flourLabel", "${d.blend.f1Name} W${d.blend.avgW}")
             .put("recipeSnapshot", JSONObject(recipeObj().toString()))
+            .put("mixedTrays", traysJson(d.trays))
             .put("recipeSizing", JSONObject().apply {
                 for (key in diarySizingKeys(state.optString("style"))) {
                     if (state.has(key) && !state.isNull(key)) put(key, state.get(key))
@@ -1437,6 +1561,7 @@ class PizzaStore(private val ctx: Context) {
         row.optString("recipeYeastMode").takeIf { it in setOf("lbf", "lsa", "lsi") }?.let { state.put("yeastMode", it) }
         resetTimelineForRecipe()
         val recipe = recipeObj()
+        recipe.remove("mixedTrays")
         val it = snap.keys()
         while (it.hasNext()) {
             val k = it.next()
@@ -1452,10 +1577,12 @@ class PizzaStore(private val ctx: Context) {
         val note = it.optString("note")
         fun num(key: String) = recordedDiaryValue(it.optDouble(key, Double.NaN))
         fun positive(key: String) = recordedDiaryPositive(it.optInt(key, 0))
+        val trays = readTrays(it.optJSONArray("mixedTrays"))
+        val portions = if (trays.isEmpty()) "${positive("balls")}×${positive("ballWeight")}g" else traySummary(trays)
         val rating = it.optInt("rating", 0).takeIf { it in 1..5 }?.let { "$it/5" } ?: "—"
         return "🍕 <b>${escape(it.optString("title"))}</b> (${escape(it.optString("dateLabel"))})\n" +
             "💧 ${num("hydration")}% idro · ⏱ ${num("totalHours")}h (${num("taHours")}h TA / ${num("tcHours")}h frigo)\n" +
-            "🥣 ${positive("balls")}×${positive("ballWeight")}g · Farina ${positive("flour")}g · Acqua ${positive("water")}g · LDB ${num("freshYeastG")}g\n" +
+            "🥣 $portions · Farina ${positive("flour")}g · Acqua ${positive("water")}g · LDB ${num("freshYeastG")}g\n" +
             "⭐ Voto: $rating" + if (note.isNotBlank()) "\n📝 ${escape(note)}" else ""
     }
 
@@ -1467,7 +1594,8 @@ class PizzaStore(private val ctx: Context) {
             row.title.take(34), row.dateLabel.uppercase(Locale.ITALY), "pizza-diario.png",
             row.balls, row.ballWeight, row.hydration, row.totalHours, row.taHours, row.tcHours,
             row.flour, row.water, row.salt, row.freshYeastG, row.bakeTempC,
-            row.flourLabel, rating, "★".repeat(rating) + "☆".repeat(5 - rating), row.note.take(120), APP_VER
+            row.flourLabel, rating, "★".repeat(rating) + "☆".repeat(5 - rating), row.note.take(120), APP_VER,
+            if (row.trays.isNotEmpty()) "${row.trays.size} teglie / ${row.trays.sumOf { it.grams }} g" else null
         )
         val photo = decodeDataUrl(row.photo)
         val png = ShareCard.render(card, photo)
@@ -1511,6 +1639,7 @@ class PizzaStore(private val ctx: Context) {
         state.put("yeastMode", link.yeastMode)
         val recipe = recipeObj()
         val r = link.recipe
+        recipe.remove("mixedTrays")
         recipe.put("balls", r.balls).put("ballWeight", r.ballWeight).put("hydration", r.hydration)
             .put("saltPct", r.saltPct).put("oilPct", r.oilPct).put("taHours", r.taHours)
             .put("tcHours", r.tcHours).put("ambientC", r.ambientC)
@@ -1520,7 +1649,7 @@ class PizzaStore(private val ctx: Context) {
                 else -> "direct"
             })
             .put("prefPct", r.prefPct).put("flour1Name", r.flour1Name).put("flour1W", r.flour1W)
-            .put("flour1Pct", r.flour1Pct)
+            .put("flour1Pct", r.flour1Pct).put("flour2Name", r.flour2Name).put("flour2W", r.flour2W)
         if (link.style == "teglia") {
             state.put("tegliaW", link.tegliaW).put("tegliaD", link.tegliaD).put("tegliaDensity", link.tegliaDensity)
         }
@@ -1532,7 +1661,7 @@ class PizzaStore(private val ctx: Context) {
         val ui = try { snapshot() } catch (_: Exception) { return }
         val d = ui.dough
         val styleLbl = when (ui.style) { "teglia" -> "Teglia"; "pala" -> "Pala"; else -> "Tonda" }
-        val title = "$styleLbl · ${plain(d.hydration)}% idro · ${d.balls}×${d.ballWeight}g"
+        val title = "$styleLbl · ${plain(d.hydration)}% idro · " + if (d.trays.isNotEmpty()) "${d.trays.size} teglie / ${d.totalWeight} g" else "${d.balls}×${d.ballWeight}g"
         var sub = "${d.flour}g farina · ${d.water}g acqua · ${plain(d.totalHours)}h"
         val pending = JSONArray()
         var next: PizzaMath.TimelineStep? = null
@@ -1563,12 +1692,12 @@ class PizzaStore(private val ctx: Context) {
         return out
     }
 
-    private data class Custom(val id: String, val name: String)
+    private data class Custom(val id: String, val name: String, val style: String)
     private fun readCustoms(): List<Custom> {
         val arr = state.optJSONArray("customPresets") ?: return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            Custom(o.optString("id"), o.optString("name"))
+            Custom(o.optString("id"), o.optString("name"), o.optString("style"))
         }
     }
 
@@ -1590,7 +1719,7 @@ class PizzaStore(private val ctx: Context) {
             o.optDouble("hydration"), o.optDouble("totalHours"), o.optDouble("taHours"), o.optDouble("tcHours"),
             o.optInt("flour"), o.optInt("water"), o.optDouble("salt", Double.NaN), o.optDouble("freshYeastG", Double.NaN),
             o.optString("flourLabel"), o.optInt("bakeTempC", 0),
-            canRepeatDiaryRecipe(o)
+            canRepeatDiaryRecipe(o), readTrays(o.optJSONArray("mixedTrays"))
         )
     }
 
@@ -1680,7 +1809,7 @@ class PizzaStore(private val ctx: Context) {
                 .put("palaL", 35).put("palaW", 22).put("palaDensity", 0.55)
                 .put("nutrTopping", "margherita").put("comparePresetId", "gf24")
                 .put("tempLog", JSONObject().put("mixAmb", "").put("mixClose", "").put("ballAmb", "").put("ovenC", ""))
-                .put("customPresets", JSONArray()).put("extraTimers", JSONArray())
+                .put("customPresets", JSONArray()).put("personalFlours", JSONArray()).put("extraTimers", JSONArray())
                 .put("diaryQuery", "").put("textScale", "normal").put("highContrast", false)
                 .put("presetId", "stg24").put("flour1Id", "caputo_pizzeria")
                 .put("rescueType", "water").put("rescueG", 30).put("diaryFilter", "all")
@@ -1749,7 +1878,7 @@ data class RecipeForm(
     val balls: Int, val ballWeight: Int, val hydration: Double, val saltPct: Double, val oilPct: Double,
     val taHours: Double, val tcHours: Double, val ambientC: Double, val prefType: String, val prefPct: Double,
     val flour1Name: String, val flour1W: Int, val flour1Pct: Int, val flour2Name: String, val flour2W: Int,
-    val preheatMin: Int, val bakeTempC: Int, val bakeSec: Int
+    val preheatMin: Int, val bakeTempC: Int, val bakeSec: Int, val trays: List<Tray> = emptyList()
 ) {
     fun toInput() = PizzaMath.DoughInput(
         balls, ballWeight, hydration, saltPct, oilPct, taHours, tcHours, ambientC,
@@ -1759,7 +1888,7 @@ data class RecipeForm(
             else -> PizzaMath.PrefType.DIRECT
         },
         if (prefType == "direct") 0.0 else prefPct,
-        flour1Name, flour1W, flour1Pct, flour2Name, flour2W
+        flour1Name, flour1W, flour1Pct, flour2Name, flour2W, trays = trays
     )
 
     companion object {
@@ -1769,7 +1898,7 @@ data class RecipeForm(
             o.optDouble("tcHours", 18.0), o.optDouble("ambientC", 21.0), o.optString("prefType", "direct"),
             o.optDouble("prefPct", 0.0), o.optString("flour1Name", "Tipo 00"), o.optInt("flour1W", 280),
             o.optInt("flour1Pct", 100), o.optString("flour2Name", "Tipo 1"), o.optInt("flour2W", 260),
-            o.optInt("preheatMin", 45), o.optInt("bakeTempC", 450), o.optInt("bakeSec", 80)
+            o.optInt("preheatMin", 45), o.optInt("bakeTempC", 450), o.optInt("bakeSec", 80), readTrays(o.optJSONArray("mixedTrays"))
         )
     }
 }
