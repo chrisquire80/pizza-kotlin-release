@@ -17,6 +17,10 @@ class RecipeGalleryUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test fun galleryOpensAndPresetChangesOnlyAfterConfirmation() {
+        // Fix the starting style through the actual UI, independently of
+        // previously persisted fixture state. Cancellation must retain Teglia.
+        compose.onNode(hasText("🟩 Teglia") and isSelectable()).performClick()
+        compose.onNode(hasText("🟩 Teglia") and isSelectable()).assertIsSelected()
         compose.onNode(hasText("Diario") and hasClickAction() and isSelectable()).performClick()
         compose.onNode(hasText("Le mie ricette")).assertExists()
         compose.onAllNodes(hasText("Foto illustrativa · nessuna foto salvata"))[0].assertExists()
@@ -27,12 +31,13 @@ class RecipeGalleryUiTest {
         compose.onNode(hasText("Caricare «Contemporanea 48h»?")).assertExists()
         compose.onNode(hasText("Annulla") and hasClickAction()).performClick()
         compose.onNode(hasText("Impasto") and hasClickAction() and isSelectable()).performClick()
-        compose.onNode(hasText("Contemporanea 48h") and isSelectable()).assertIsNotSelected()
+        compose.onNode(hasText("🟩 Teglia") and isSelectable()).assertIsSelected()
         compose.onNode(hasText("Diario") and hasClickAction() and isSelectable()).performClick()
         compose.onNode(hasText("Preset") and hasClickAction()).performScrollTo().performClick()
         compose.onNode(chosen).performScrollTo().performClick()
         compose.onNode(hasText("Caricare «Contemporanea 48h»?")).assertExists()
         compose.onNode(hasText("Carica preset") and hasClickAction()).performClick()
+        compose.onNode(hasText("🍕 Tonda") and isSelectable()).assertIsSelected()
         compose.onNode(hasText("Contemporanea 48h") and isSelectable()).assertIsSelected()
         compose.onNode(hasText("70 %")).performScrollTo().assertIsDisplayed()
     }
