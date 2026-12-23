@@ -35,6 +35,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +59,11 @@ fun ImpastoScreen(vm: PizzaViewModel) {
     val ui = vm.ui
     val d = ui.dough
     val warns = warnKeys(ui.warnings)
+    var focusOpen by rememberSaveable { mutableStateOf(false) }
+    val focusPlan = ui.preparationIngredients()
+    val focusSupported = ui.preparationSupported()
+    val focusYeast = focusPlan.firstOrNull { it.key == "yeast" }
+    if (focusOpen && focusSupported) PreparationFocusDialog(vm) { focusOpen = false }
     ScreenColumn {
         StyleTabs(ui.style) { vm.setStyle(it) }
         if (ui.style == "napoletana") {
@@ -91,16 +97,29 @@ fun ImpastoScreen(vm: PizzaViewModel) {
                 DoseChip("Farina", "${d.flour} g", "flour" in vm.weighed, false, { vm.toggleWeigh("flour") }, Modifier.weight(1f))
                 DoseChip("Acqua", "${d.water} g", "water" in vm.weighed, false, { vm.toggleWeigh("water") }, Modifier.weight(1f))
                 DoseChip("Sale", "${fmt(d.salt)} g", "salt" in vm.weighed, false, { vm.toggleWeigh("salt") }, Modifier.weight(1f))
-                DoseChip(ui.yeastCode, "${fmt(ui.yeastG)} g", "yeast" in vm.weighed, true, { vm.toggleWeigh("yeast") }, Modifier.weight(1f))
+                DoseChip(ui.yeastCode, "${fmt(focusYeast?.grams ?: ui.yeastG)} g", "yeast" in vm.weighed, true,
+                    { vm.toggleWeigh("yeast") }, Modifier.weight(1f), enabled = focusSupported)
             }
+            if (focusSupported) {
+                PizzaButton("Focus · Pesa ingredienti", { focusOpen = true }, Btn.Primary, fill = true,
+                    modifier = Modifier.fillMaxWidth().testTag("preparation-focus-entry"))
+            } else {
+                Notice("Focus non disponibile con prefermento e LSA: le dosi LSA delle singole fasi non sono calcolate. Seleziona LBF o LSI per usare il Focus.", ok = false)
+            }
+            vm.weighNotice?.let { Notice(it, ok = false) }
+            if (focusPlan.any { it.key in vm.weighed })
+                Muted("${focusPlan.count { it.key in vm.weighed }} di ${focusPlan.size} ingredienti pesati")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Muted(
-                    "${ui.yeastCode} (${ui.yeastName}) · ${ui.yeastAlt}" + if (d.oil > 0) " · Olio ${fmt(d.oil)}g" else "",
+                    (if (d.preferment != null && focusYeast != null) focusYeast.name + " · " + focusYeast.detail
+                     else "${ui.yeastCode} (${ui.yeastName}) · ${ui.yeastAlt}") + if (d.oil > 0) " · Olio ${fmt(d.oil)}g" else "",
                     Modifier.weight(1f).padding(end = 8.dp)
                 )
-                PizzaButton("🔗 Link", { vm.shareRecipe() }, Btn.Ghost, compact = true)
+                if (d.trays.isEmpty()) PizzaButton("🔗 Link", { vm.shareRecipe() }, Btn.Ghost, compact = true)
+                else Muted("Link non disponibile per teglie diverse", Modifier.weight(1f))
             }
         }
+        if (ui.style == "teglia") MixedTraysEditor(vm)
         PizzaCard {
             CardTitle("Parametri " + when (ui.style) {
                 "teglia" -> "Teglia"
@@ -108,7 +127,7 @@ fun ImpastoScreen(vm: PizzaViewModel) {
                 else -> "Napoletana"
             })
             val cells = mutableListOf<@Composable () -> Unit>()
-            if (ui.style == "teglia") {
+            if (ui.style == "teglia" && d.trays.isEmpty()) {
                 cells += { Stepper("Larghezza teglia", "${ui.tegliaW} cm", { vm.step("_tegliaW", -2.0) }, { vm.step("_tegliaW", 2.0) }) }
                 cells += { Stepper("Profondità teglia", "${ui.tegliaD} cm", { vm.step("_tegliaD", -2.0) }, { vm.step("_tegliaD", 2.0) }) }
             } else if (ui.style == "pala") {
@@ -116,10 +135,10 @@ fun ImpastoScreen(vm: PizzaViewModel) {
                 cells += { Stepper("Larghezza pala", "${ui.palaW} cm", { vm.step("_palaW", -2.0) }, { vm.step("_palaW", 2.0) }) }
             }
             val unit = if (ui.style == "teglia") "Numero teglie" else if (ui.style == "pala") "Numero pale" else "Panetti"
-            cells += { Stepper(unit, "${d.balls}", { vm.step("balls", -1.0) }, { vm.step("balls", 1.0) }) }
-            if (ui.style == "teglia") cells += { Stepper("Spessore", fmt(ui.tegliaDensity), { vm.step("_tegliaDens", -0.05) }, { vm.step("_tegliaDens", 0.05) }) }
+            if (d.trays.isEmpty()) cells += { Stepper(unit, "${d.balls}", { vm.step("balls", -1.0) }, { vm.step("balls", 1.0) }) }
+            if (ui.style == "teglia" && d.trays.isEmpty()) cells += { Stepper("Spessore", fmt(ui.tegliaDensity), { vm.step("_tegliaDens", -0.05) }, { vm.step("_tegliaDens", 0.05) }) }
             else if (ui.style == "pala") cells += { Stepper("Spessore", fmt(ui.palaDensity), { vm.step("_palaDens", -0.05) }, { vm.step("_palaDens", 0.05) }) }
-            else cells += { Stepper("Peso panetto", "${d.ballWeight} g", { vm.step("ballWeight", -5.0) }, { vm.step("ballWeight", 5.0) }) }
+            else if (ui.style != "teglia") cells += { Stepper("Peso panetto", "${d.ballWeight} g", { vm.step("ballWeight", -5.0) }, { vm.step("ballWeight", 5.0) }) }
             cells += { Stepper("Idratazione", "${fmt(d.hydration)} %", { vm.step("hydration", -1.0) }, { vm.step("hydration", 1.0) }, "hydration" in warns) }
             cells += { Stepper("Sale", "${fmt(d.saltPct)} %", { vm.step("saltPct", -0.1) }, { vm.step("saltPct", 0.1) }, "salt" in warns) }
             cells += { Stepper("Liev. TA", "${fmt(d.taHours)} h", { vm.step("taHours", -1.0) }, { vm.step("taHours", 1.0) }) }
@@ -127,7 +146,8 @@ fun ImpastoScreen(vm: PizzaViewModel) {
             cells += { Stepper("Frigo (4 °C)", "${fmt(d.tcHours)} h", { vm.step("tcHours", -2.0) }, { vm.step("tcHours", 2.0) }) }
             cells += { Stepper("Olio EVO", "${fmt(d.oilPct)} %", { vm.step("oilPct", -0.5) }, { vm.step("oilPct", 0.5) }) }
             StepGrid(cells)
-            if (ui.style != "napoletana") Muted("Peso calcolato: ${d.ballWeight} g / " + if (ui.style == "teglia") "teglia" else "pala")
+            if (d.trays.isNotEmpty()) Muted(traySummary(d.trays))
+            else if (ui.style != "napoletana") Muted("Peso calcolato: ${d.ballWeight} g / " + if (ui.style == "teglia") "teglia" else "pala")
             for (w in ui.warnings) Notice(w, ok = false)
             BtnRow {
                 PizzaButton("Pianifica Timeline ⏱", { vm.selectTab(Tab.TIMELINE) }, Btn.Primary)
@@ -173,6 +193,7 @@ fun ImpastoScreen(vm: PizzaViewModel) {
         PizzaCard {
             CardTitle("Farina e blend")
             Muted("Consigliata ${d.recommendedW}")
+            FlourCatalogButton(vm)
             SelectField(
                 "Farina",
                 listOf("custom" to "Personalizzata (W manuale)") + PizzaMath.FLOUR_CATALOG.map { it.id to it.name },
@@ -195,7 +216,7 @@ fun ImpastoScreen(vm: PizzaViewModel) {
         }
         PizzaCard {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                CardTitle("Valori per pizza")
+                CardTitle(if (d.trays.isEmpty()) "Valori per pizza" else "Valori medi per teglia")
                 PizzaButton("📋 Copia", { vm.copyMacros() }, Btn.Ghost, compact = true)
             }
             SelectField(
@@ -454,7 +475,7 @@ fun SpesaScreen(vm: PizzaViewModel) {
         PizzaCard {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 CardTitle("Gusti per la pizzata")
-                Badge("${ui.shop.totalPizzas} / ${ui.dough.balls} panetti")
+                Badge("${ui.shop.totalPizzas} / ${ui.dough.balls} " + if (ui.dough.trays.isNotEmpty()) "teglie" else "panetti")
             }
             StepGrid(PizzaMath.TOPPING_PRESETS.map { t ->
                 val n = ui.shopCounts[t.id] ?: 0
@@ -504,68 +525,71 @@ fun DiarioScreen(vm: PizzaViewModel) {
         val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@rememberLauncherForActivityResult
         vm.setPhoto(jpegDataUrl(bytes))
     }
+    var section by rememberSaveable { mutableStateOf(0) }
+    var showForm by rememberSaveable { mutableStateOf(draft.title.isNotBlank() || draft.note.isNotBlank() || draft.photo.isNotBlank()) }
     ScreenColumn {
-        PizzaCard {
-            CardTitle("Registra pizzata")
-            Muted("${ui.dough.balls}×${ui.dough.ballWeight} g · ${fmt(ui.dough.hydration)}% idro · ${fmt(ui.dough.totalHours)} h, solo sul telefono.")
-            PizzaField(draft.title, { vm.updateDraft(draft.copy(title = it)) }, "Titolo")
-            Text("Valutazione", color = LocalPizzaColors.current.muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Stars(draft.rating, onPick = { vm.updateDraft(draft.copy(rating = it)) })
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SubRate("Cornicione", draft.crust, { vm.updateDraft(draft.copy(crust = it)) }, Modifier.fillMaxWidth())
-                SubRate("Cottura", draft.bake, { vm.updateDraft(draft.copy(bake = it)) }, Modifier.fillMaxWidth())
-                SubRate("Digeribilità", draft.digest, { vm.updateDraft(draft.copy(digest = it)) }, Modifier.fillMaxWidth())
-            }
-            PizzaField(draft.note, { vm.updateDraft(draft.copy(note = it)) }, "Note", singleLine = false, minLines = 2)
-            PizzaButton("Foto pizza", { picker.launch("image/*") }, Btn.Secondary)
-            Photo(draft.photo)
-            PizzaButton("Salva pizzata", { vm.saveDiary() }, Btn.Primary)
-            if (vm.notice.isNotBlank() && vm.tab == Tab.DIARIO) Notice(vm.notice, ok = vm.persistenceNotice.isBlank())
-        }
-        DiaryInsightsCard(vm)
-        if (ui.diary.isNotEmpty()) {
-            PizzaField(ui.diaryQuery, { vm.setQuery(it) }, "Cerca titolo, farina, idratazione o note", pill = true)
-            PillRow {
-                val filters = listOf(
-                    "all" to "Tutte (${ui.diary.size})",
-                    "5" to "⭐ 5 stelle",
-                    "4+" to "🔥 4+ stelle",
-                    "napoletana" to "🍕 Napoletana",
-                    "teglia" to "🟩 Teglia",
-                    "pala" to "Pala romana"
-                )
-                for ((id, label) in filters) {
-                    Pill(label, ui.diaryFilter == id) { vm.setDiaryFilter(id) }
-                }
-            }
-        }
-        val visible = ui.diary.filter { it.index in ui.diaryVisible }
-        if (ui.diary.isNotEmpty() && visible.isEmpty()) {
-            PizzaCard { Muted("Nessuna pizzata trovata con questo filtro.") }
-        }
-        for (row in visible) {
-            PizzaCard {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                        CardTitle(row.title)
-                        Muted("${row.dateLabel} · ${recordedDiaryValue(row.hydration)}% idro · ${recordedDiaryValue(row.totalHours)} h")
+        RecipeGalleryHeader(section) { section = it }
+        if (section == 1) {
+            PresetGallery(vm)
+        } else {
+            PizzaButton(if (showForm) "Chiudi registrazione" else "+ Nuova pizzata", { showForm = !showForm }, Btn.Primary, fill = true)
+            if (showForm) {
+                PizzaCard {
+                    CardTitle("Registra pizzata")
+                    Muted((if (ui.dough.trays.isNotEmpty()) traySummary(ui.dough.trays) else "${ui.dough.balls}×${ui.dough.ballWeight} g") + " · ${fmt(ui.dough.hydration)}% idro · ${fmt(ui.dough.totalHours)} h, solo sul telefono.")
+                    PizzaField(draft.title, { vm.updateDraft(draft.copy(title = it)) }, "Titolo")
+                    Text("Valutazione", color = LocalPizzaColors.current.muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Stars(draft.rating, onPick = { vm.updateDraft(draft.copy(rating = it)) })
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SubRate("Cornicione", draft.crust, { vm.updateDraft(draft.copy(crust = it)) }, Modifier.fillMaxWidth())
+                        SubRate("Cottura", draft.bake, { vm.updateDraft(draft.copy(bake = it)) }, Modifier.fillMaxWidth())
+                        SubRate("Digeribilità", draft.digest, { vm.updateDraft(draft.copy(digest = it)) }, Modifier.fillMaxWidth())
                     }
-                    Stars(row.rating, size = 14)
-                }
-                Photo(row.photo)
-                Muted("${recordedDiaryPositive(row.balls)} × ${recordedDiaryPositive(row.ballWeight)} g · Farina ${recordedDiaryPositive(row.flour)} g (${row.flourLabel}) · Acqua ${recordedDiaryPositive(row.water)} g · LBF ${recordedDiaryValue(row.freshYeastG, allowZero = true)} g")
-                if (row.crust > 0 || row.bake > 0 || row.digest > 0) {
-                    Muted("Cornicione ${row.crust}/5 · Cottura ${row.bake}/5 · Digeribilità ${row.digest}/5")
-                }
-                if (row.note.isNotBlank()) Text(row.note, color = LocalPizzaColors.current.fg, fontSize = 15.sp)
-                if (!row.hasRecipeSnapshot) Muted("Ricetta storica incompleta: consultabile, non ricaricabile.")
-                BtnRow {
-                    PizzaButton("Card PNG 📸", { vm.shareCard(row.index) }, Btn.Primary)
-                    PizzaButton("Telegram", { vm.diaryTelegram(row.index) }, Btn.Secondary)
-                    if (row.hasRecipeSnapshot) PizzaButton("Ripeti", { vm.repeatDiary(row.index) }, Btn.Secondary)
-                    PizzaButton("Elimina", { vm.deleteDiary(row.index) }, Btn.Danger)
+                    PizzaField(draft.note, { vm.updateDraft(draft.copy(note = it)) }, "Note", singleLine = false, minLines = 2)
+                    PizzaButton("Foto pizza", { picker.launch("image/*") }, Btn.Secondary)
+                    Photo(draft.photo)
+                    PizzaButton("Salva pizzata", { vm.saveDiary() }, Btn.Primary)
+                    if (vm.notice.isNotBlank() && vm.tab == Tab.DIARIO) Notice(vm.notice, ok = vm.persistenceNotice.isBlank())
                 }
             }
+            if (ui.diary.isNotEmpty()) {
+                PizzaField(ui.diaryQuery, { vm.setQuery(it) }, "Cerca titolo, farina, idratazione o note", pill = true)
+                PillRow {
+                    val filters = listOf(
+                        "all" to "Tutte (${ui.diary.size})",
+                        "5" to "⭐ 5 stelle",
+                        "4+" to "🔥 4+ stelle",
+                        "napoletana" to "🍕 Napoletana",
+                        "teglia" to "🟩 Teglia",
+                        "pala" to "Pala romana"
+                    )
+                    for ((id, label) in filters) {
+                        Pill(label, ui.diaryFilter == id) { vm.setDiaryFilter(id) }
+                    }
+                }
+            }
+            val visible = ui.diary.filter { it.index in ui.diaryVisible }
+            if (ui.diary.isNotEmpty() && visible.isEmpty()) {
+                PizzaCard { Muted("Nessuna pizzata trovata con questo filtro.") }
+            }
+            if (ui.diary.isEmpty()) {
+                PizzaCard { Muted("Non hai ancora registrato pizzate. Aggiungi la prima con «Nuova pizzata».") }
+            }
+            // Bound decoded bitmaps even for large restored diaries. Filters still search the whole journal.
+            var page by remember(ui.diaryFilter, ui.diaryQuery) { mutableStateOf(0) }
+            val lastPage = (visible.size - 1).coerceAtLeast(0) / 8
+            val shownPage = page.coerceAtMost(lastPage)
+            for (row in visible.drop(shownPage * 8).take(8)) {
+                key(row.index, row.title, row.dateLabel) { DiaryGalleryCard(row, vm) }
+            }
+            if (lastPage > 0) {
+                Muted("Pagina ${shownPage + 1} di ${lastPage + 1}")
+                BtnRow {
+                    if (shownPage > 0) PizzaButton("Precedenti", { page = shownPage - 1 }, Btn.Secondary)
+                    if (shownPage < lastPage) PizzaButton("Altre pizzate", { page = shownPage + 1 }, Btn.Secondary)
+                }
+            }
+            DiaryInsightsCard(vm)
         }
     }
 }

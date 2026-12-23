@@ -20,8 +20,8 @@ android {
         applicationId = "app.pizza.coach"
         minSdk = 26
         targetSdk = 36
-        versionCode = 15
-        versionName = "1.7.17"
+        versionCode = 16
+        versionName = "1.7.18"
     }
     buildFeatures {
         compose = true
@@ -78,6 +78,14 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
+    // Same Maven Central artifacts, canonical host avoids transient repo1 rate limits.
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    testLogging {
+        events("failed", "skipped")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showCauses = true
+        showStackTraces = true
+    }
     if (!project.hasProperty("screenshots")) {
         exclude("**/PizzaShots*")
     }

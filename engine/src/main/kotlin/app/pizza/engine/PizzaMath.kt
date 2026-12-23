@@ -27,7 +27,8 @@ object PizzaMath {
         val taHours: Double = 6.0, val tcHours: Double = 18.0, val ambientC: Double = 21.0,
         val prefType: PrefType = PrefType.DIRECT, val prefPct: Double = 40.0,
         val flour1Name: String = "Tipo 00", val flour1W: Int = 280, val flour1Pct: Int = 100,
-        val flour2Name: String = "Tipo 1", val flour2W: Int = 260
+        val flour2Name: String = "Tipo 1", val flour2W: Int = 260,
+        val trays: List<Tray> = emptyList()
     )
 
     data class Blend(val f1Name: String, val f1Pct: Int, val f1G: Int, val f1W: Int,
@@ -45,12 +46,13 @@ object PizzaMath {
         val flour: Int, val water: Int, val salt: Double, val oil: Double,
         val freshYeastG: Double, val lsaYeastG: Double, val lsiYeastG: Double, val dryYeastG: Double,
         val freshYeastPct: Double, val blend: Blend, val preferment: Preferment?,
-        val recommendedW: String
+        val recommendedW: String, val trays: List<Tray> = emptyList()
     )
 
     fun calculateDough(p: DoughInput = DoughInput()): Dough {
-        val balls = jsRound(clamp(p.balls.toDouble(), 1.0, 30.0))
-        val ballWeight = jsRound(clamp(p.ballWeight.toDouble(), 160.0, 1500.0))
+        val trays = p.trays.takeIf { it.validTrays() } ?: emptyList()
+        val balls = if (trays.isNotEmpty()) trays.size else jsRound(clamp(p.balls.toDouble(), 1.0, 30.0))
+        val ballWeight = if (trays.isNotEmpty()) jsRound(trays.map { it.grams }.average()) else jsRound(clamp(p.ballWeight.toDouble(), 160.0, 1500.0))
         val hydration = clamp(p.hydration, 50.0, 95.0)
         val saltPct = clamp(p.saltPct, 1.5, 4.0)
         val oilPct = clamp(p.oilPct, 0.0, 8.0)
@@ -59,7 +61,7 @@ object PizzaMath {
         val ambientC = round1(clamp(p.ambientC, 14.0, 34.0))
         val prefPct = if (p.prefType == PrefType.DIRECT) 0.0 else clamp(p.prefPct, 20.0, 100.0)
 
-        val totalWeight = balls * ballWeight
+        val totalWeight = if (trays.isNotEmpty()) trays.sumOf { it.grams } else balls * ballWeight
         val factor = 1 + hydration / 100 + saltPct / 100 + oilPct / 100
         val flour = jsRound(totalWeight / factor)
         val water = jsRound(flour * hydration / 100)
@@ -101,7 +103,7 @@ object PizzaMath {
         }
         return Dough(balls, ballWeight, totalWeight, hydration, saltPct, oilPct, taHours, tcHours,
             totalHours, ambientC, flour, water, salt, oil, freshYeastG, lsaYeastG, lsiYeastG,
-            lsiYeastG, round2(freshYeastPct), blend, preferment, recommendedW)
+            lsiYeastG, round2(freshYeastPct), blend, preferment, recommendedW, trays)
     }
 
     data class WaterTemp(val targetC: Double, val ambientC: Double, val flourC: Double,
@@ -226,13 +228,15 @@ object PizzaMath {
             val apprettoH = max(3.0, min(6.0, dough.taHours - 1))
             steps += TimelineStep("balling", bakeAtMs - (apprettoH * 3600_000).toLong(),
                 if (isGf) "Estrai dal frigo & forma i panetti" else "Estrai dal frigo & Staglio",
-                if (isGf) "Con mani unte o infarinate con farina senza glutine forma ${dough.balls} panetti da ${dough.ballWeight}g senza schiacciare troppo, poi appretto coperto a ${num(dough.ambientC)} °C."
+                if (dough.trays.isNotEmpty()) (if (isGf) "Con mani unte o infarinate con farina senza glutine, senza schiacciare troppo, dividi l’impasto per le teglie: " else "Dividi l’impasto per le teglie: ") + "${dough.trays.joinToString(" + ") { "${it.grams} g" }}. Lascia in appretto coperto a ${num(dough.ambientC)} °C."
+                else if (isGf) "Con mani unte o infarinate con farina senza glutine forma ${dough.balls} panetti da ${dough.ballWeight}g senza schiacciare troppo, poi appretto coperto a ${num(dough.ambientC)} °C."
                 else "Forma ${dough.balls} panetti da ${dough.ballWeight}g e lascia in appretto a ${num(dough.ambientC)} °C.")
         } else {
             val splitH = max(2, jsRound(dough.taHours * 0.5))
             steps += TimelineStep("balling", bakeAtMs - splitH * 3600_000L,
                 if (isGf) "Forma i panetti" else "Staglio panetti",
-                if (isGf) "Con mani unte o infarinate con farina senza glutine forma ${dough.balls} panetti da ${dough.ballWeight}g e lasciali coperti in appretto."
+                if (dough.trays.isNotEmpty()) (if (isGf) "Con mani unte o infarinate con farina senza glutine, senza schiacciare troppo, dividi l’impasto per le teglie: " else "Dividi l’impasto per le teglie: ") + "${dough.trays.joinToString(" + ") { "${it.grams} g" }}. Lascia in appretto coperto a ${num(dough.ambientC)} °C."
+                else if (isGf) "Con mani unte o infarinate con farina senza glutine forma ${dough.balls} panetti da ${dough.ballWeight}g e lasciali coperti in appretto."
                 else "Forma ${dough.balls} panetti da ${dough.ballWeight}g in cassetta di lievitazione.")
         }
         steps += TimelineStep("preheat", bakeAtMs - preMin * 60_000L, "Accendi forno alta temp",
@@ -284,7 +288,7 @@ object PizzaMath {
 
     /** Riscala un preset allo stesso totale dell'impasto attuale (confronto A vs B). */
     fun scalePresetToDough(preset: Preset, dough: Dough): Dough =
-        calculateDough(preset.input.copy(balls = dough.balls, ballWeight = dough.ballWeight))
+        calculateDough(preset.input.copy(balls = dough.balls, ballWeight = dough.ballWeight, trays = dough.trays))
 
     data class DoughDiff(val hydration: Double, val flour: Int, val water: Int, val salt: Double,
                          val oil: Double, val freshYeastG: Double, val totalHours: Double,
@@ -344,7 +348,7 @@ object PizzaMath {
         val balls: Int, val ballWeight: Int, val hydration: Double, val totalHours: Double,
         val taHours: Double, val tcHours: Double, val flour: Int, val water: Int, val salt: Double,
         val freshYeastG: Double, val bakeTempC: Int, val flourLabel: String,
-        val rating: Int, val stars: String, val note: String, val version: String
+        val rating: Int, val stars: String, val note: String, val version: String, val traySummary: String? = null
     )
     data class RecipeLink(
         val found: Boolean,
@@ -515,6 +519,14 @@ object PizzaMath {
             "fw=${recipe.flour1W}",
             "ym=$ym"
         )
+        // Optional snapshot extensions: older links and app versions remain readable.
+        if (flour1Id.isBlank() || FLOUR_CATALOG.none { it.id == flour1Id }) {
+            params += "fn=${enc(recipe.flour1Name)}"
+        }
+        if (recipe.flour2Name != "Tipo 1" || recipe.flour2W != 260) {
+            params += "f2n=${enc(recipe.flour2Name)}"
+            params += "f2w=${recipe.flour2W}"
+        }
         if (style == "teglia") {
             params += "tw=${jsNum(tegliaW)}"
             params += "td=${jsNum(tegliaD)}"
@@ -545,6 +557,8 @@ object PizzaMath {
         val style = if (map["st"] == "teglia") "teglia" else "napoletana"
         val flourId = map["fl"] ?: "custom"
         val flObj = FLOUR_CATALOG.find { it.id == flourId }
+        fun snapshotName(key: String, fallback: String): String = map[key]?.trim()
+            ?.takeIf { it.isNotBlank() && it.length <= 121 && it.none(Char::isISOControl) } ?: fallback
         val pref = when (map["pt"]) {
             "biga" -> PrefType.BIGA
             "poolish" -> PrefType.POOLISH
@@ -561,9 +575,11 @@ object PizzaMath {
             ambientC = round1(clamp(num("ac", 21.0), 14.0, 34.0)),
             prefType = pref,
             prefPct = clamp(num("pp", 0.0), 0.0, 100.0),
-            flour1Name = flObj?.name ?: "Tipo 00",
+            flour1Name = flObj?.name ?: snapshotName("fn", "Tipo 00"),
             flour1W = jsRound(clamp(num("fw", (flObj?.w ?: 280).toDouble()), 160.0, 420.0)),
-            flour1Pct = jsRound(clamp(num("fp", 100.0), 10.0, 100.0))
+            flour1Pct = jsRound(clamp(num("fp", 100.0), 10.0, 100.0)),
+            flour2Name = snapshotName("f2n", "Tipo 1"),
+            flour2W = jsRound(clamp(num("f2w", 260.0), 160.0, 420.0))
         )
         val tw = jsRound(clamp(num("tw", 40.0), 18.0, 60.0))
         val td = jsRound(clamp(num("td", 30.0), 18.0, 60.0))

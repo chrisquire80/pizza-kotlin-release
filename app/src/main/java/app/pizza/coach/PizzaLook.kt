@@ -656,7 +656,7 @@ fun StepGrid(cells: List<@Composable () -> Unit>) {
 }
 
 @Composable
-fun DoseChip(label: String, value: String, on: Boolean, highlight: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun DoseChip(label: String, value: String, on: Boolean, highlight: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val c = LocalPizzaColors.current
     val shape = RoundedCornerShape(12.dp)
     Column(
@@ -664,7 +664,7 @@ fun DoseChip(label: String, value: String, on: Boolean, highlight: Boolean, onCl
             .clip(shape)
             .background(if (on) c.ok.copy(alpha = 0.14f) else c.inset)
             .border(1.dp, if (on) c.ok.copy(alpha = 0.7f) else c.line, shape)
-            .toggleable(value = on, role = Role.Checkbox, onValueChange = { onClick() })
+            .toggleable(value = on, enabled = enabled, role = Role.Checkbox, onValueChange = { onClick() })
             .heightIn(min = 48.dp)
             .padding(vertical = 8.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally

@@ -79,7 +79,7 @@ object ShareCard {
         } else 80f
         val kpis = listOf(
             Triple("MATURAZIONE", "${recordedDiaryValue(card.totalHours)}h", "${recordedDiaryValue(card.taHours)}h TA · ${recordedDiaryValue(card.tcHours)}h frigo"),
-            Triple("PANETTI", "${recordedDiaryPositive(card.balls)} × ${recordedDiaryPositive(card.ballWeight)}g", card.flourLabel),
+            Triple(if (card.traySummary != null) "TEGLIE" else "PANETTI", card.traySummary ?: "${recordedDiaryPositive(card.balls)} × ${recordedDiaryPositive(card.ballWeight)}g", card.flourLabel),
             Triple("FORNO", "${recordedDiaryPositive(card.bakeTempC)} °C", if (card.bakeTempC > 0) "Temperatura registrata" else "Dato non registrato"),
             Triple("LIEVITO FRESCO", "${recordedDiaryValue(card.freshYeastG)} g", "Farina ${recordedDiaryPositive(card.flour)}g · Acqua ${recordedDiaryPositive(card.water)}g")
         )
