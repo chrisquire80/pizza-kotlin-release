@@ -38,6 +38,24 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Prefetch pinned Robolectric Android 33 artifact
+        run: |
+          set -euo pipefail
+          VERSION=13-robolectric-9030017-i7
+          ARTIFACT=android-all-instrumented-$VERSION
+          DIR="$HOME/.m2/repository/org/robolectric/android-all-instrumented/$VERSION"
+          BASE="https://repo.maven.apache.org/maven2/org/robolectric/android-all-instrumented/$VERSION"
+          mkdir -p "$DIR"
+          for EXT in jar pom; do
+            FILE="$ARTIFACT.$EXT"
+            curl --fail --silent --show-error --location --retry 4 --retry-delay 10 --max-time 120 "$BASE/$FILE.sha512" -o "$DIR/$FILE.sha512"
+            curl --fail --silent --show-error --location --retry 4 --retry-delay 10 --max-time 180 "$BASE/$FILE" -o "$DIR/$FILE.tmp"
+            HASH="$(tr -d '[:space:]' < "$DIR/$FILE.sha512")"
+            [[ "$HASH" =~ ^[[:xdigit:]]{128}$ ]]
+            printf '%s  %s\n' "$HASH" "$DIR/$FILE.tmp" | sha512sum --check
+            mv "$DIR/$FILE.tmp" "$DIR/$FILE"
+          done
+
       - name: Test and build debug APK
         run: chmod +x gradlew && ./gradlew :engine:test :app:testDebugUnitTest :app:assembleDebug --no-daemon
 
