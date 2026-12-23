@@ -78,6 +78,8 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
+    // Same Maven Central artifacts, canonical host avoids transient repo1 rate limits.
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
     testLogging {
         events("failed", "skipped")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
