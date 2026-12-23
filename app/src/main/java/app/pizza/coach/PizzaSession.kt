@@ -1156,6 +1156,7 @@ class PizzaStore(private val ctx: Context) {
     fun applyPreset(id: String) {
         val p = PizzaMath.PRESETS.find { it.id == id } ?: return
         resetTimelineForRecipe()
+        state.put("style", "napoletana")
         state.put("presetId", id)
         p.flour1Id?.let { state.put("flour1Id", it) }
         state.put("recipe", presetJson(p))

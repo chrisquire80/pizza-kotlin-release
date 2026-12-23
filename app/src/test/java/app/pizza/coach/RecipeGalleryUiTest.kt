@@ -1,6 +1,7 @@
 package app.pizza.coach
 
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -21,8 +22,8 @@ import org.robolectric.annotation.GraphicsMode
 class RecipeGalleryUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
-    private fun hydration() = requireNotNull(PizzaJournal(compose.activity.filesDir).load().data).state
-        .getJSONObject("recipe").getDouble("hydration")
+    private fun savedState() = requireNotNull(PizzaJournal(compose.activity.filesDir).load().data).state
+    private fun hydration() = savedState().getJSONObject("recipe").getDouble("hydration")
 
     @Test fun galleryOpensAndPresetChangesOnlyAfterConfirmation() {
         compose.onNode(hasText("Diario") and hasClickAction() and isSelectable()).performClick()
@@ -32,11 +33,18 @@ class RecipeGalleryUiTest {
         var before = 0.0
         compose.runOnIdle { before = hydration() }
         compose.onNode(hasText("Preset") and hasClickAction()).performScrollTo().performClick()
-        compose.onAllNodes(hasText("Apri e modifica") and hasClickAction())[0].performScrollTo().performClick()
+        val chosen = hasContentDescription("Apri e modifica Contemporanea 48h") and hasClickAction()
+        compose.onNode(chosen).performScrollTo().performClick()
+        compose.onNode(hasText("Caricare «Contemporanea 48h»?")).assertExists()
         compose.onNode(hasText("Annulla") and hasClickAction()).performClick()
         compose.runOnIdle { assertEquals(before, hydration(), 0.001) }
-        compose.onAllNodes(hasText("Apri e modifica") and hasClickAction())[1].performScrollTo().performClick()
+        compose.onNode(chosen).performScrollTo().performClick()
+        compose.onNode(hasText("Caricare «Contemporanea 48h»?")).assertExists()
         compose.onNode(hasText("Carica preset") and hasClickAction()).performClick()
-        compose.runOnIdle { assertEquals(70.0, hydration(), 0.001) }
+        compose.runOnIdle {
+            assertEquals("contemp48", savedState().optString("presetId"))
+            assertEquals("napoletana", savedState().optString("style"))
+            assertEquals(70.0, hydration(), 0.001)
+        }
     }
 }

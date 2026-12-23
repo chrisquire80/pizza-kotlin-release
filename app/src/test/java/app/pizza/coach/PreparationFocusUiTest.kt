@@ -28,15 +28,21 @@ class PreparationFocusFixtureApp : Application() {
 class PreparationFocusUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    private fun savedWeighed(): Set<String> = compose.runOnIdle {
+        compose.activity.application.getSharedPreferences("pizza_preparation_focus", Context.MODE_PRIVATE)
+            .getStringSet("weighed", emptySet()).orEmpty().toSet()
+    }
+
     @Test fun focusResumesAndRecipeChangeClearsChecks() {
         compose.waitForIdle()
         compose.onNode(hasText("Focus · Pesa ingredienti") and hasClickAction()).performScrollTo().performClick()
         compose.onNodeWithTag("focus-current-flour").assertIsDisplayed()
+        compose.onNodeWithTag("focus-progress").assertTextContains("0 di", substring = true)
         compose.onNode(hasText("Pesato · continua") and hasClickAction())
             .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
         compose.onNodeWithTag("focus-current-water").assertIsDisplayed()
-        assertEquals(setOf("flour"), compose.activity.getSharedPreferences("pizza_preparation_focus", Context.MODE_PRIVATE)
-            .getStringSet("weighed", emptySet()))
+        compose.onNodeWithTag("focus-progress").assertTextContains("1 di", substring = true)
+        assertEquals(setOf("flour"), savedWeighed())
         compose.onNode(hasText("Chiudi") and hasClickAction()).performClick()
         compose.onNode(hasText("Focus · Pesa ingredienti") and hasClickAction()).performScrollTo().performClick()
         compose.onNodeWithTag("focus-current-water").assertIsDisplayed()
@@ -44,7 +50,7 @@ class PreparationFocusUiTest {
         compose.onNodeWithContentDescription("Aumenta Idratazione (+)").performScrollTo().performClick()
         compose.onNode(hasText("Focus · Pesa ingredienti") and hasClickAction()).performScrollTo().performClick()
         compose.onNodeWithTag("focus-current-flour").assertIsDisplayed()
-        assertEquals(emptySet<String>(), compose.activity.getSharedPreferences("pizza_preparation_focus", Context.MODE_PRIVATE)
-            .getStringSet("weighed", emptySet()))
+        compose.onNodeWithTag("focus-progress").assertTextContains("0 di", substring = true)
+        assertEquals(emptySet<String>(), savedWeighed())
     }
 }

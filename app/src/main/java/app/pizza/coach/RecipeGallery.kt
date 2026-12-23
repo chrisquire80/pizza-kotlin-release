@@ -145,7 +145,7 @@ internal fun PresetGallery(vm: PizzaViewModel) {
     for (preset in PizzaMath.PRESETS) {
         key(preset.id) {
             PresetGalleryCard(preset.name, preset.sub, if (preset.id == "gf24") null else "napoletana",
-                load = { vm.setStyle("napoletana"); vm.applyPreset(preset.id); vm.selectTab(Tab.IMPASTO) })
+                load = { vm.applyPreset(preset.id); vm.selectTab(Tab.IMPASTO) })
         }
     }
 }
@@ -157,7 +157,7 @@ private fun PresetGalleryCard(name: String, subtitle: String, style: String?, lo
         GalleryPhoto("", style.orEmpty(), isPreset = true)
         CardTitle(name)
         Muted(subtitle)
-        PizzaButton("Apri e modifica", { confirmation = "load" }, Btn.Primary, fill = true)
+        PizzaButton("Apri e modifica", { confirmation = "load" }, Btn.Primary, fill = true, accessibilityLabel = "Apri e modifica $name")
         if (remove != null) PizzaButton("Elimina preset", { confirmation = "remove" }, Btn.Danger, fill = true)
     }
     if (confirmation.isNotEmpty()) {
