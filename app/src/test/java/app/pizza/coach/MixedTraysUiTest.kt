@@ -20,9 +20,9 @@ class MixedTraysUiTest {
     @Test fun editorChangesRecipeOnlyAfterExplicitApplyAndStoresIndependentGeometry() {
         compose.onNodeWithText("🟩 Teglia").performClick()
         compose.onNodeWithText("Configura teglie multiple").performScrollTo().performClick()
-        fun savedTrays() = requireNotNull(PizzaJournal(compose.activity.filesDir).load().data).state
-            .getJSONObject("recipe").optJSONArray("mixedTrays")
-        compose.runOnIdle { assertNull(savedTrays()) }
+        // Observe the actual screen before confirmation; the independent
+        // MixedTraysStoreTest checks the journal and a fresh store instance.
+        compose.onNodeWithText("Impasto applicato:", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Impasto totale: 1144 g").performScrollTo().assertIsDisplayed()
         // PizzaButton's outer tagged layout is not the action semantics node.
         // Invoke the displayed, accessible button itself (including TalkBack action).
@@ -33,15 +33,13 @@ class MixedTraysUiTest {
         }
         activate("Usa queste teglie")
         compose.onNodeWithText("Impasto applicato:", substring = true).performScrollTo().assertIsDisplayed()
-        compose.runOnIdle {
-            val trays = requireNotNull(savedTrays()) { "Le teglie applicate non sono nel journal" }
-            assertEquals(2, trays.length())
-            assertFalse(trays.getJSONObject(0).getBoolean("round"))
-            assertTrue(trays.getJSONObject(1).getBoolean("round"))
-        }
+        compose.onNodeWithText("Teglia 1 · Rettangolare").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Teglia 2 · Rotonda").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Impasto totale: 1144 g").performScrollTo().assertIsDisplayed()
         activate("Torna alle teglie uguali")
-        compose.runOnIdle { assertEquals(2, requireNotNull(savedTrays()).length()) }
+        compose.onNodeWithText("Impasto applicato:", substring = true).assertExists()
         activate("Conferma teglie uguali")
-        compose.runOnIdle { assertNull(savedTrays()) }
+        compose.onNodeWithText("Impasto applicato:", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Configura teglie multiple").performScrollTo().assertIsDisplayed()
     }
 }

@@ -147,10 +147,7 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun applyTrays(trays: List<Tray>): Boolean {
         val saved = store.applyTrays(trays)
-        if (saved) {
-            weighed = emptySet()
-            haptic("click")
-        }
+        if (saved) haptic("click")
         publish()
         return saved
     }
