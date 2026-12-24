@@ -1340,14 +1340,14 @@ class PizzaStore(private val ctx: Context) {
                 "Teglia" -> " · ${state.optInt("tegliaW")}×${state.optInt("tegliaD")} cm · ${fmt(state.optDouble("tegliaDensity"))} g/cm²"
                 else -> ""
             }
-            val flour = "${recipe.flour1Name} W${recipe.flour1W} ${recipe.flour1Pct}%" +
-                if (recipe.flour1Pct < 100) " + ${recipe.flour2Name} W${recipe.flour2W} ${100-recipe.flour1Pct}%" else ""
+            val flour = "${d.blend.f1Name} W${d.blend.f1W} ${d.blend.f1Pct}%" +
+                if (d.blend.f2Pct > 0) " + ${d.blend.f2Name} W${d.blend.f2W} ${d.blend.f2Pct}%" else ""
             "\nSe non puoi aprire il link, usa questi parametri: ${d.balls}×${d.ballWeight} g$geometry; $flour; " +
-                "idratazione ${fmt(recipe.hydration)}%, sale ${fmt(recipe.saltPct)}%, olio ${fmt(recipe.oilPct)}%; " +
-                "TA ${fmt(recipe.taHours)}h, TC ${fmt(recipe.tcHours)}h, ${fmt(recipe.ambientC)} °C; " +
-                "${recipe.prefType} ${fmt(if (recipe.prefType == "direct") 0.0 else recipe.prefPct)}%, lievito ${yeastMode().uppercase()}."
+                "idratazione ${fmt(d.hydration)}%, sale ${fmt(d.saltPct)}%, olio ${fmt(d.oilPct)}%; " +
+                "TA ${fmt(d.taHours)}h, TC ${fmt(d.tcHours)}h, ${fmt(d.ambientC)} °C; " +
+                "${recipe.prefType} ${fmt(d.preferment?.pct ?: 0.0)}%, lievito ${yeastMode().uppercase()}."
         } else ""
-        val text = "Ricetta Pizza ($styleLbl · ${fmt(recipe.hydration)}% idro)$compatibility: $url$summary"
+        val text = "Ricetta Pizza ($styleLbl · ${fmt(PizzaMath.calculateDough(recipe.toInput()).hydration)}% idro)$compatibility: $url$summary"
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).putExtra(Intent.EXTRA_SUBJECT, "Ricetta Pizza")
         context.startActivity(Intent.createChooser(send, "Condividi ricetta").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }

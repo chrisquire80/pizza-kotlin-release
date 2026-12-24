@@ -61,4 +61,17 @@ class PersonalFlourLinksTest {
         assertEquals("Tipo 1", decoded.recipe.flour2Name)
         assertEquals(260, decoded.recipe.flour2W)
     }
+    @Test fun v2RejectsTruncatedAndInvalidCoreRecipeFields() {
+        val q = PizzaMath.encodeRecipeParams("pala", PizzaMath.DoughInput(flour1Name = "Farina A"), "custom", "lbf",
+            palaL = 42.0, palaW = 30.0, palaDensity = 0.63)
+        assertTrue(PizzaMath.decodeRecipeParams(q).found)
+        for (pair in q.removePrefix("?").split("&")) {
+            val key = pair.substringBefore('=')
+            if (key == "r") continue
+            val truncated = "?" + q.removePrefix("?").split("&").filterNot { it.startsWith("$key=") }.joinToString("&")
+            assertFalse("missing $key", PizzaMath.decodeRecipeParams(truncated).found)
+        }
+        assertFalse(PizzaMath.decodeRecipeParams(q.replace("h=65", "h=not-a-number")).found)
+        assertFalse(PizzaMath.decodeRecipeParams(q.replace("bw=795", "bw=999")).found)
+    }
 }

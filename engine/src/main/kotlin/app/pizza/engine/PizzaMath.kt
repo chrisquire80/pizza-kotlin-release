@@ -505,29 +505,35 @@ object PizzaMath {
             PrefType.POOLISH -> "poolish"
             else -> "direct"
         }
-        val pp = if (recipe.prefType == PrefType.DIRECT) 0.0 else recipe.prefPct
+        val effective = calculateDough(recipe)
+        val pp = effective.preferment?.pct ?: 0.0
         val st = when (style) { "teglia", "pala" -> style; else -> "napoletana" }
         val custom = flour1Id.isBlank() || FLOUR_CATALOG.none { it.id == flour1Id }
         val customSecond = recipe.flour2Name != "Tipo 1" || recipe.flour2W != 260
         // Older receivers ignore extensions; use v2 for snapshots they cannot faithfully import.
         val extended = st == "pala" || custom || customSecond || recipe.flour1Pct < 100
-        val ym = yeastMode.ifBlank { "lbf" }
+        val ym = yeastMode.takeIf { it in setOf("lbf", "lsa", "lsi") } ?: "lbf"
+        val weight = when (st) {
+            "pala" -> calculatePalaWeight(palaL, palaW, palaDensity)
+            "teglia" -> calculateTegliaWeight(tegliaW, tegliaD, tegliaDensity)
+            else -> effective.ballWeight
+        }
         val params = mutableListOf(
             "r=${if (extended) 2 else 1}",
             "st=$st",
-            "b=${recipe.balls}",
-            "bw=${recipe.ballWeight}",
-            "h=${jsNum(recipe.hydration)}",
-            "sa=${jsNum(recipe.saltPct)}",
-            "o=${jsNum(recipe.oilPct)}",
-            "ta=${jsNum(recipe.taHours)}",
-            "tc=${jsNum(recipe.tcHours)}",
-            "ac=${jsNum(recipe.ambientC)}",
+            "b=${effective.balls}",
+            "bw=${weight}",
+            "h=${jsNum(effective.hydration)}",
+            "sa=${jsNum(effective.saltPct)}",
+            "o=${jsNum(effective.oilPct)}",
+            "ta=${jsNum(effective.taHours)}",
+            "tc=${jsNum(effective.tcHours)}",
+            "ac=${jsNum(effective.ambientC)}",
             "pt=$pt",
             "pp=${jsNum(pp)}",
-            "fl=${enc(flour1Id.ifBlank { "custom" })}",
-            "fp=${recipe.flour1Pct}",
-            "fw=${recipe.flour1W}",
+            "fl=${enc(if (custom) "custom" else flour1Id)}",
+            "fp=${effective.blend.f1Pct}",
+            "fw=${effective.blend.f1W}",
             "ym=$ym"
         )
         if (custom) {
@@ -535,7 +541,7 @@ object PizzaMath {
         }
         if (extended) {
             params += "f2n=${enc(recipe.flour2Name)}"
-            params += "f2w=${recipe.flour2W}"
+            params += "f2w=${effective.blend.f2W}"
         }
         if (style == "teglia") {
             params += "tw=${jsNum(tegliaW)}"
@@ -581,12 +587,21 @@ object PizzaMath {
             ?.takeIf { it.isNotBlank() && it.length <= 121 && it.none(Char::isISOControl) }
         fun snapshotName(key: String, fallback: String): String = validName(key) ?: fallback
         fun exactNumber(k: String, min: Double, max: Double, decimals: Int = 0): Boolean {
-            val v = map[k]?.toDoubleOrNull() ?: return false
-            val factor = if (decimals == 2) 100 else 1
-            return v.isFinite() && v in min..max && kotlin.math.abs(v * factor - kotlin.math.round(v * factor)) < 0.000001
+            val raw = map[k]?.takeIf { it.matches(Regex("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")) } ?: return false
+            val v = raw.toDoubleOrNull() ?: return false
+            val factor = when (decimals) { 2 -> 100; 1 -> 10; else -> 1 }
+            return v.isFinite() && v in min..max && (decimals == -1 || kotlin.math.abs(v * factor - kotlin.math.round(v * factor)) < 0.000001)
         }
         if (extended && (map["st"] !in setOf("napoletana", "teglia", "pala") ||
-            (flObj == null && validName("fn") == null) || validName("f2n") == null ||
+            (flObj == null && (map["fl"] != "custom" || validName("fn") == null)) || validName("f2n") == null ||
+            !exactNumber("b", 1.0, 30.0) || !exactNumber("bw", 1.0, if (style == "napoletana") 1500.0 else 4000.0) ||
+            (style == "napoletana" && num("bw", 0.0) < 160) ||
+            !exactNumber("h", 50.0, 95.0, -1) || !exactNumber("sa", 1.5, 4.0, -1) ||
+            !exactNumber("o", 0.0, 8.0, -1) || !exactNumber("ta", 1.0, 48.0, -1) ||
+            !exactNumber("tc", 0.0, 96.0, -1) || !exactNumber("ac", 14.0, 34.0, 1) ||
+            map["pt"] !in setOf("direct", "biga", "poolish") ||
+            !exactNumber("pp", if (map["pt"] == "direct") 0.0 else 20.0, if (map["pt"] == "direct") 0.0 else 100.0, -1) ||
+            map["ym"] !in setOf("lbf", "lsa", "lsi") ||
             !exactNumber("fw", 160.0, 420.0) || !exactNumber("f2w", 160.0, 420.0) ||
             !exactNumber("fp", 10.0, 100.0))) return RecipeLink(false)
         if (style == "pala" && (!exactNumber("pl", 22.0, 60.0) || !exactNumber("pw", 15.0, 38.0) ||
@@ -602,8 +617,8 @@ object PizzaMath {
             balls = jsRound(clamp(num("b", 4.0), 1.0, 30.0)),
             ballWeight = jsRound(clamp(num("bw", 265.0), 160.0, 1500.0)),
             hydration = clamp(num("h", 65.0), 50.0, 95.0),
-            saltPct = round1(clamp(num("sa", 2.8), 1.5, 4.0)),
-            oilPct = round1(clamp(num("o", 0.0), 0.0, 8.0)),
+            saltPct = if (extended) num("sa", 2.8) else round1(clamp(num("sa", 2.8), 1.5, 4.0)),
+            oilPct = if (extended) num("o", 0.0) else round1(clamp(num("o", 0.0), 0.0, 8.0)),
             taHours = clamp(num("ta", 6.0), 1.0, 48.0),
             tcHours = clamp(num("tc", 18.0), 0.0, 96.0),
             ambientC = round1(clamp(num("ac", 21.0), 14.0, 34.0)),
@@ -625,6 +640,7 @@ object PizzaMath {
         val pw = jsRound(clamp(num("pw", 22.0), 15.0, 38.0))
         val pn = round2(clamp(num("pn", 0.55), 0.4, 0.8))
         if (style == "pala") recipe = recipe.copy(ballWeight = calculatePalaWeight(pl.toDouble(), pw.toDouble(), pn))
+        if (extended && num("bw", -1.0) != recipe.ballWeight.toDouble()) return RecipeLink(false)
         val ym = if (map["ym"] == "lsa" || map["ym"] == "lsi") map["ym"]!! else "lbf"
         val legacyDefaults = !extended && ((flObj == null && validName("fn") == null) ||
             (recipe.flour1Pct < 100 && (validName("f2n") == null || !exactNumber("f2w", 160.0, 420.0))))
