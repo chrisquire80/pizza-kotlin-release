@@ -358,7 +358,11 @@ object PizzaMath {
         val recipe: DoughInput = DoughInput(),
         val tegliaW: Int = 40,
         val tegliaD: Int = 30,
-        val tegliaDensity: Double = 0.65
+        val tegliaDensity: Double = 0.65,
+        val palaL: Int = 35,
+        val palaW: Int = 22,
+        val palaDensity: Double = 0.55,
+        val legacyDefaults: Boolean = false
     )
 
     private fun jsNum(v: Double): String =
@@ -491,7 +495,10 @@ object PizzaMath {
         yeastMode: String,
         tegliaW: Double = 40.0,
         tegliaD: Double = 30.0,
-        tegliaDensity: Double = 0.65
+        tegliaDensity: Double = 0.65,
+        palaL: Double = 35.0,
+        palaW: Double = 22.0,
+        palaDensity: Double = 0.55
     ): String {
         val pt = when (recipe.prefType) {
             PrefType.BIGA -> "biga"
@@ -499,10 +506,14 @@ object PizzaMath {
             else -> "direct"
         }
         val pp = if (recipe.prefType == PrefType.DIRECT) 0.0 else recipe.prefPct
-        val st = if (style == "teglia") "teglia" else "napoletana"
+        val st = when (style) { "teglia", "pala" -> style; else -> "napoletana" }
+        val custom = flour1Id.isBlank() || FLOUR_CATALOG.none { it.id == flour1Id }
+        val customSecond = recipe.flour2Name != "Tipo 1" || recipe.flour2W != 260
+        // Older receivers ignore extensions; use v2 for snapshots they cannot faithfully import.
+        val extended = st == "pala" || custom || customSecond || recipe.flour1Pct < 100
         val ym = yeastMode.ifBlank { "lbf" }
         val params = mutableListOf(
-            "r=1",
+            "r=${if (extended) 2 else 1}",
             "st=$st",
             "b=${recipe.balls}",
             "bw=${recipe.ballWeight}",
@@ -519,11 +530,10 @@ object PizzaMath {
             "fw=${recipe.flour1W}",
             "ym=$ym"
         )
-        // Optional snapshot extensions: older links and app versions remain readable.
-        if (flour1Id.isBlank() || FLOUR_CATALOG.none { it.id == flour1Id }) {
+        if (custom) {
             params += "fn=${enc(recipe.flour1Name)}"
         }
-        if (recipe.flour2Name != "Tipo 1" || recipe.flour2W != 260) {
+        if (extended) {
             params += "f2n=${enc(recipe.flour2Name)}"
             params += "f2w=${recipe.flour2W}"
         }
@@ -531,6 +541,11 @@ object PizzaMath {
             params += "tw=${jsNum(tegliaW)}"
             params += "td=${jsNum(tegliaD)}"
             params += "tn=${jsNum(tegliaDensity)}"
+        }
+        if (st == "pala") {
+            params += "pl=${jsNum(palaL)}"
+            params += "pw=${jsNum(palaW)}"
+            params += "pn=${jsNum(palaDensity)}"
         }
         return "?" + params.joinToString("&")
     }
@@ -545,20 +560,39 @@ object PizzaMath {
         for (part in q.split("&")) {
             val i = part.indexOf('=')
             if (i <= 0) continue
-            val k = java.net.URLDecoder.decode(part.substring(0, i), "UTF-8")
-            val v = java.net.URLDecoder.decode(part.substring(i + 1), "UTF-8")
+            val (k, v) = try {
+                java.net.URLDecoder.decode(part.substring(0, i), "UTF-8") to
+                    java.net.URLDecoder.decode(part.substring(i + 1), "UTF-8")
+            } catch (_: IllegalArgumentException) { return RecipeLink(false) }
+            if (k in map) return RecipeLink(false)
             map[k] = v
         }
-        if (map["r"] != "1") return RecipeLink(false)
+        val extended = map["r"] == "2"
+        if (!extended && map["r"] != "1") return RecipeLink(false)
+        if (!extended && map["st"] == "pala") return RecipeLink(false)
         fun num(k: String, fallback: Double): Double {
             val v = map[k]?.toDoubleOrNull()
             return if (v == null || !v.isFinite()) fallback else v
         }
-        val style = if (map["st"] == "teglia") "teglia" else "napoletana"
+        val style = when (map["st"]) { "teglia" -> "teglia"; "pala" -> "pala"; else -> "napoletana" }
         val flourId = map["fl"] ?: "custom"
         val flObj = FLOUR_CATALOG.find { it.id == flourId }
-        fun snapshotName(key: String, fallback: String): String = map[key]?.trim()
-            ?.takeIf { it.isNotBlank() && it.length <= 121 && it.none(Char::isISOControl) } ?: fallback
+        fun validName(key: String): String? = map[key]?.trim()
+            ?.takeIf { it.isNotBlank() && it.length <= 121 && it.none(Char::isISOControl) }
+        fun snapshotName(key: String, fallback: String): String = validName(key) ?: fallback
+        fun exactNumber(k: String, min: Double, max: Double, decimals: Int = 0): Boolean {
+            val v = map[k]?.toDoubleOrNull() ?: return false
+            val factor = if (decimals == 2) 100 else 1
+            return v.isFinite() && v in min..max && kotlin.math.abs(v * factor - kotlin.math.round(v * factor)) < 0.000001
+        }
+        if (extended && (map["st"] !in setOf("napoletana", "teglia", "pala") ||
+            (flObj == null && validName("fn") == null) || validName("f2n") == null ||
+            !exactNumber("fw", 160.0, 420.0) || !exactNumber("f2w", 160.0, 420.0) ||
+            !exactNumber("fp", 10.0, 100.0))) return RecipeLink(false)
+        if (style == "pala" && (!exactNumber("pl", 22.0, 60.0) || !exactNumber("pw", 15.0, 38.0) ||
+            !exactNumber("pn", 0.4, 0.8, 2))) return RecipeLink(false)
+        if (extended && style == "teglia" && (!exactNumber("tw", 18.0, 60.0) || !exactNumber("td", 18.0, 60.0) ||
+            !exactNumber("tn", 0.45, 0.9, 2))) return RecipeLink(false)
         val pref = when (map["pt"]) {
             "biga" -> PrefType.BIGA
             "poolish" -> PrefType.POOLISH
@@ -587,8 +621,14 @@ object PizzaMath {
         if (style == "teglia") {
             recipe = recipe.copy(ballWeight = calculateTegliaWeight(tw.toDouble(), td.toDouble(), tn))
         }
+        val pl = jsRound(clamp(num("pl", 35.0), 22.0, 60.0))
+        val pw = jsRound(clamp(num("pw", 22.0), 15.0, 38.0))
+        val pn = round2(clamp(num("pn", 0.55), 0.4, 0.8))
+        if (style == "pala") recipe = recipe.copy(ballWeight = calculatePalaWeight(pl.toDouble(), pw.toDouble(), pn))
         val ym = if (map["ym"] == "lsa" || map["ym"] == "lsi") map["ym"]!! else "lbf"
-        return RecipeLink(true, style, flourId, ym, recipe, tw, td, tn)
+        val legacyDefaults = !extended && ((flObj == null && validName("fn") == null) ||
+            (recipe.flour1Pct < 100 && (validName("f2n") == null || !exactNumber("f2w", 160.0, 420.0))))
+        return RecipeLink(true, style, flourId, ym, recipe, tw, td, tn, pl, pw, pn, legacyDefaults)
     }
 
     fun filterDiaryEntries(entries: List<DiaryHit>, query: String?): List<DiaryHit> {

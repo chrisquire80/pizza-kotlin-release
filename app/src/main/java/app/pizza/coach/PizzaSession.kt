@@ -110,10 +110,14 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun applyIncomingUrl(query: String?) {
         if (query.isNullOrBlank()) return
-        if (store.applyLink(query)) {
+        val link = PizzaMath.decodeRecipeParams(query)
+        if (store.applyLink(link)) {
             tab = Tab.IMPASTO
             linkToast = true
-            toast = "Ricetta caricata dal link!"
+            toast = if (link.legacyDefaults) "Vecchio link: alcuni dati farina non erano inclusi. Verifica nome e forza W." else "Ricetta caricata dal link!"
+            publish()
+        } else if (query.removePrefix("?").split("&").any { it.startsWith("r=") }) {
+            toast = "Ricetta non caricata: link non compatibile, non valido o salvataggio non riuscito."
             publish()
         }
     }
@@ -1094,19 +1098,24 @@ class PizzaStore(private val ctx: Context) {
 
     fun applyTrays(trays: List<Tray>): Boolean {
         if (state.optString("style") != "teglia" || (trays.isNotEmpty() && !trays.validTrays())) return false
+        return saveConfirmedChange("Teglie non applicate") {
+            if (trays.isEmpty()) recipeObj().remove("mixedTrays")
+            else recipeObj().put("mixedTrays", traysJson(trays))
+        }
+    }
+
+    /** Explicit editor actions must not become pending background mutations on failure. */
+    private inline fun saveConfirmedChange(label: String, mutate: () -> Unit): Boolean {
         val previousState = JSONObject(state.toString())
         val wasPending = pendingSave
         val previousNotice = persistenceNotice
         val previousSaveAttempt = lastSaveAttempt
-        if (trays.isEmpty()) recipeObj().remove("mixedTrays")
-        else recipeObj().put("mixedTrays", traysJson(trays))
-        // Preserve the established recipe, checklist and scheduled times.
+        mutate()
         if (save()) return true
-        // Do not queue an unconfirmed editor draft for the automatic retry.
         state = previousState
         pendingSave = wasPending
         lastSaveAttempt = previousSaveAttempt
-        persistenceNotice = "Teglie non applicate: salvataggio non riuscito. La ricetta precedente resta attiva." +
+        persistenceNotice = "$label: salvataggio non riuscito. I dati precedenti restano attivi." +
             if (previousNotice.isNotBlank()) " $previousNotice" else ""
         return false
     }
@@ -1193,34 +1202,36 @@ class PizzaStore(private val ctx: Context) {
             if (entries.size >= PersonalFlour.MAX_CATALOG) return false
             entries.add(valid)
         }
-        state.put("personalFlours", PersonalFlour.toJson(entries))
-        return save()
+        return saveConfirmedChange("Farina non salvata") {
+            state.put("personalFlours", PersonalFlour.toJson(entries))
+        }
     }
 
     fun deletePersonalFlour(id: String): Boolean {
         val entries = readPersonalFlours()
         if (entries.none { it.id == id }) return false
-        state.put("personalFlours", PersonalFlour.toJson(entries.filterNot { it.id == id }))
-        return save()
+        return saveConfirmedChange("Farina non eliminata") {
+            state.put("personalFlours", PersonalFlour.toJson(entries.filterNot { it.id == id }))
+        }
     }
 
     fun usePersonalFlour(id: String, slot: Int): Boolean {
         val flour = readPersonalFlours().firstOrNull { it.id == id } ?: return false
-        val recipe = recipeObj()
-        when (slot) {
-            1 -> {
+        if (slot !in 1..2) return false
+        if (slot == 2) {
+            val builtIn = PizzaMath.FLOUR_CATALOG.find { it.id == state.optString("flour1Id") }
+            if (builtIn?.glutenFree == true || recipeObj().optInt("flour1Pct", 100) >= 100) return false
+        }
+        return saveConfirmedChange("Farina non applicata") {
+            val recipe = recipeObj()
+            if (slot == 1) {
                 // Personal W is not a gluten-free certification or a built-in nutrition record.
                 state.put("flour1Id", "custom")
                 recipe.put("flour1Name", flour.label).put("flour1W", flour.w)
-            }
-            2 -> {
-                val builtIn = PizzaMath.FLOUR_CATALOG.find { it.id == state.optString("flour1Id") }
-                if (builtIn?.glutenFree == true || recipe.optInt("flour1Pct", 100) >= 100) return false
+            } else {
                 recipe.put("flour2Name", flour.label).put("flour2W", flour.w)
             }
-            else -> return false
         }
-        return save()
     }
 
     fun setFlour(id: String) {
@@ -1316,11 +1327,27 @@ class PizzaStore(private val ctx: Context) {
         if (recipe.trays.isNotEmpty()) return
         val q = PizzaMath.encodeRecipeParams(
             state.optString("style"), recipe.toInput(), state.optString("flour1Id", "custom"), yeastMode(),
-            state.optDouble("tegliaW", 40.0), state.optDouble("tegliaD", 30.0), state.optDouble("tegliaDensity", 0.65)
+            state.optDouble("tegliaW", 40.0), state.optDouble("tegliaD", 30.0), state.optDouble("tegliaDensity", 0.65),
+            state.optDouble("palaL", 35.0), state.optDouble("palaW", 22.0), state.optDouble("palaDensity", 0.55)
         )
         val url = "https://chrisquire80.github.io/pizza/$q"
-        val styleLbl = if (state.optString("style") == "teglia") "Teglia" else "Napoletana"
-        val text = "Ricetta Pizza ($styleLbl · ${fmt(recipe.hydration)}% idro): $url"
+        val styleLbl = when (state.optString("style")) { "teglia" -> "Teglia"; "pala" -> "Pala"; else -> "Napoletana" }
+        val compatibility = if (q.startsWith("?r=2&")) " (richiede Pizza Android 1.7.19 o Web 1.7.8, senza riduzione della ricetta)" else ""
+        val summary = if (compatibility.isNotEmpty()) {
+            val d = PizzaMath.calculateDough(recipe.toInput())
+            val geometry = when (styleLbl) {
+                "Pala" -> " · ${state.optInt("palaL")}×${state.optInt("palaW")} cm · ${fmt(state.optDouble("palaDensity"))} g/cm²"
+                "Teglia" -> " · ${state.optInt("tegliaW")}×${state.optInt("tegliaD")} cm · ${fmt(state.optDouble("tegliaDensity"))} g/cm²"
+                else -> ""
+            }
+            val flour = "${recipe.flour1Name} W${recipe.flour1W} ${recipe.flour1Pct}%" +
+                if (recipe.flour1Pct < 100) " + ${recipe.flour2Name} W${recipe.flour2W} ${100-recipe.flour1Pct}%" else ""
+            "\nSe non puoi aprire il link, usa questi parametri: ${d.balls}×${d.ballWeight} g$geometry; $flour; " +
+                "idratazione ${fmt(recipe.hydration)}%, sale ${fmt(recipe.saltPct)}%, olio ${fmt(recipe.oilPct)}%; " +
+                "TA ${fmt(recipe.taHours)}h, TC ${fmt(recipe.tcHours)}h, ${fmt(recipe.ambientC)} °C; " +
+                "${recipe.prefType} ${fmt(if (recipe.prefType == "direct") 0.0 else recipe.prefPct)}%, lievito ${yeastMode().uppercase()}."
+        } else ""
+        val text = "Ricetta Pizza ($styleLbl · ${fmt(recipe.hydration)}% idro)$compatibility: $url$summary"
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).putExtra(Intent.EXTRA_SUBJECT, "Ricetta Pizza")
         context.startActivity(Intent.createChooser(send, "Condividi ricetta").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
@@ -1628,31 +1655,35 @@ class PizzaStore(private val ctx: Context) {
         } catch (_: Exception) { false }
     }
 
-    fun applyLink(query: String): Boolean {
-        val link = PizzaMath.decodeRecipeParams(query)
+    fun applyLink(query: String): Boolean = applyLink(PizzaMath.decodeRecipeParams(query))
+
+    fun applyLink(link: PizzaMath.RecipeLink): Boolean {
         if (!link.found) return false
-        resetTimelineForRecipe()
-        state.put("style", link.style)
-        state.put("flour1Id", link.flour1Id)
-        state.put("yeastMode", link.yeastMode)
-        val recipe = recipeObj()
-        val r = link.recipe
-        recipe.remove("mixedTrays")
-        recipe.put("balls", r.balls).put("ballWeight", r.ballWeight).put("hydration", r.hydration)
-            .put("saltPct", r.saltPct).put("oilPct", r.oilPct).put("taHours", r.taHours)
-            .put("tcHours", r.tcHours).put("ambientC", r.ambientC)
-            .put("prefType", when (r.prefType) {
-                PizzaMath.PrefType.BIGA -> "biga"
-                PizzaMath.PrefType.POOLISH -> "poolish"
-                else -> "direct"
-            })
-            .put("prefPct", r.prefPct).put("flour1Name", r.flour1Name).put("flour1W", r.flour1W)
-            .put("flour1Pct", r.flour1Pct).put("flour2Name", r.flour2Name).put("flour2W", r.flour2W)
-        if (link.style == "teglia") {
-            state.put("tegliaW", link.tegliaW).put("tegliaD", link.tegliaD).put("tegliaDensity", link.tegliaDensity)
+        return saveConfirmedChange("Ricetta non caricata") {
+            resetTimelineForRecipe()
+            state.put("style", link.style)
+            state.put("flour1Id", link.flour1Id)
+            state.put("yeastMode", link.yeastMode)
+            val recipe = recipeObj()
+            val r = link.recipe
+            recipe.remove("mixedTrays")
+            recipe.put("balls", r.balls).put("ballWeight", r.ballWeight).put("hydration", r.hydration)
+                .put("saltPct", r.saltPct).put("oilPct", r.oilPct).put("taHours", r.taHours)
+                .put("tcHours", r.tcHours).put("ambientC", r.ambientC)
+                .put("prefType", when (r.prefType) {
+                    PizzaMath.PrefType.BIGA -> "biga"
+                    PizzaMath.PrefType.POOLISH -> "poolish"
+                    else -> "direct"
+                })
+                .put("prefPct", r.prefPct).put("flour1Name", r.flour1Name).put("flour1W", r.flour1W)
+                .put("flour1Pct", r.flour1Pct).put("flour2Name", r.flour2Name).put("flour2W", r.flour2W)
+            if (link.style == "teglia") {
+                state.put("tegliaW", link.tegliaW).put("tegliaD", link.tegliaD).put("tegliaDensity", link.tegliaDensity)
+            }
+            if (link.style == "pala") {
+                state.put("palaL", link.palaL).put("palaW", link.palaW).put("palaDensity", link.palaDensity)
+            }
         }
-        save()
-        return true
     }
 
     private fun syncWidget() {
