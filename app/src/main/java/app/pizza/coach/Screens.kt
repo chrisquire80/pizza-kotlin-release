@@ -549,7 +549,7 @@ fun DiarioScreen(vm: PizzaViewModel) {
                     PizzaButton("Foto pizza", { picker.launch("image/*") }, Btn.Secondary)
                     Photo(draft.photo)
                     PizzaButton("Salva pizzata", { vm.saveDiary() }, Btn.Primary)
-                    if (vm.notice.isNotBlank() && vm.tab == Tab.DIARIO) Notice(vm.notice, ok = vm.persistenceNotice.isBlank())
+                    if (vm.notice.isNotBlank() && vm.tab == Tab.DIARIO) Notice(vm.notice, ok = !vm.diaryActionFailed && vm.persistenceNotice.isBlank())
                 }
             }
             if (ui.diary.isNotEmpty()) {
@@ -606,8 +606,8 @@ fun AltroScreen(vm: PizzaViewModel) {
     var chat by remember(tg.chatId) { mutableStateOf(tg.chatId) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val text = act.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: return@rememberLauncherForActivityResult
-        vm.importBackup(text)
+        val text = runCatching { act.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull()
+        vm.importBackup(text.orEmpty())
     }
     ScreenColumn {
         GroupTitle("App")
@@ -715,7 +715,7 @@ fun AltroScreen(vm: PizzaViewModel) {
                 PizzaButton("Esporta backup JSON", { vm.exportBackup() }, Btn.Secondary)
                 PizzaButton("Importa JSON", { importer.launch(arrayOf("application/json", "text/plain", "*/*")) }, Btn.Secondary)
             }
-            if (vm.noticeScope == "backup" && vm.notice.isNotBlank()) Notice(vm.notice)
+            if (vm.noticeScope == "backup" && vm.notice.isNotBlank()) Notice(vm.notice, ok = !vm.backupActionFailed)
         }
     }
 }

@@ -36,14 +36,14 @@ class DiaryPersistenceTest {
         val draft = DiaryDraft("Nuova", note = "Test", photo = "data:image/jpeg;base64,AAE=")
         store.stageDraft(draft)
         blockJournal {
-            store.saveDiary(draft)
+            assertFalse(store.saveDiary(draft))
             assertEquals(draft, store.readDraft())
             assertEquals(listOf("Originale"), store.snapshot().diary.map { it.title })
             assertFalse(store.pendingSave)
         }
         assertTrue(store.save()) // ordinary save must not commit an aborted diary entry
         assertEquals(listOf("Originale"), PizzaStore(app).apply { load() }.snapshot().diary.map { it.title })
-        store.saveDiary(draft)
+        assertTrue(store.saveDiary(draft))
         assertEquals(DiaryDraft(), store.readDraft())
         assertEquals(listOf("Nuova", "Originale"), PizzaStore(app).apply { load() }.snapshot().diary.map { it.title })
     }
@@ -51,13 +51,13 @@ class DiaryPersistenceTest {
     @Test fun failedDeleteKeepsRowAndLaterOrdinarySaveDoesNotDeleteIt() {
         val store = seed()
         blockJournal {
-            store.deleteDiary(0)
+            assertFalse(store.deleteDiary(0))
             assertEquals(listOf("Originale"), store.snapshot().diary.map { it.title })
             assertFalse(store.pendingSave)
         }
         assertTrue(store.save())
         assertEquals(listOf("Originale"), PizzaStore(app).apply { load() }.snapshot().diary.map { it.title })
-        store.deleteDiary(0)
+        assertTrue(store.deleteDiary(0))
         assertTrue(PizzaStore(app).apply { load() }.snapshot().diary.isEmpty())
     }
 
@@ -98,6 +98,24 @@ class DiaryPersistenceTest {
         assertEquals(listOf("Ripristinata"), restored.diary.map { it.title })
     }
 
+    @Test fun failedRepeatDoesNotChangeCurrentRecipeAndTimeline() {
+        val store = seed()
+        store.setStyle("pala")
+        store.step("hydration", 2.0)
+        val before = store.snapshot()
+        blockJournal {
+            assertFalse(store.repeatDiary(0))
+            assertEquals(before.style, store.snapshot().style)
+            assertEquals(before.dough.hydration, store.snapshot().dough.hydration, 0.0)
+            assertEquals(before.done, store.snapshot().done)
+            assertFalse(store.pendingSave)
+        }
+        assertTrue(store.save())
+        assertEquals(before.style, PizzaStore(app).apply { load() }.snapshot().style)
+        assertTrue(store.repeatDiary(0))
+        assertEquals("napoletana", PizzaStore(app).apply { load() }.snapshot().style)
+    }
+
     @Test fun viewModelKeepsDraftWhenSavingFails() {
         seed()
         val vm = PizzaViewModel(app)
@@ -108,9 +126,11 @@ class DiaryPersistenceTest {
             assertEquals(draft, vm.draft)
             assertEquals(listOf("Originale"), vm.ui.diary.map { it.title })
             assertFalse(vm.notice.contains("salvata nel diario"))
+            assertTrue(vm.diaryActionFailed)
         }
         vm.saveDiary()
         assertEquals(DiaryDraft(), vm.draft)
+        assertFalse(vm.diaryActionFailed)
         assertEquals(listOf("Nuova", "Originale"), vm.ui.diary.map { it.title })
     }
 }

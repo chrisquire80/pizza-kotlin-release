@@ -3,6 +3,10 @@ package app.pizza.coach
 data class ChangelogRelease(val version: String, val date: String, val items: List<String>)
 
 val PIZZA_CHANGELOG = listOf(
+    ChangelogRelease("v1.7.20", "29/12/2026", listOf(
+        "Diario: conferma definitiva solo dopo il salvataggio, con bozza e foto conservate se non riesce. Anche eliminazione e ripetizione della ricetta non si applicano in caso di errore.",
+        "Backup JSON: controlli prima del ripristino e transazione unica; i dati precedenti rimangono disponibili se il ripristino fallisce."
+    )),
     ChangelogRelease("v1.7.19", "24/12/2026", listOf(
         "Le mie farine: se il salvataggio non riesce, il catalogo e la ricetta precedente restano intatti.",
         "Link Pala e miscele: dimensioni, densità, nomi e W conservati tra Android e Web. I link estesi richiedono Android 1.7.19 o Web 1.7.8."
@@ -93,4 +97,4 @@ val PIZZA_CHANGELOG = listOf(
     ))
 )
 
-const val APP_VER = "v1.7.19"
+const val APP_VER = "v1.7.20"
