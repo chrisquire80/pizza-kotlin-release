@@ -685,7 +685,10 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     runCatching { UpdateChecker.install(activity, file) }.onSuccess {
                         updateNotice = "APK verificato. Conferma l’installazione richiesta da Android."
-                    }.onFailure { updateInstallError = "Impossibile aprire l’installazione Android. Riprova." }
+                    }.onFailure { err ->
+                        updateInstallError = if (err is IllegalArgumentException) err.message ?: "APK non valido"
+                            else "Impossibile aprire l’installazione Android. Riprova."
+                    }
                 }
             } catch (e: Exception) {
                 main.post {

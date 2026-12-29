@@ -99,7 +99,7 @@ final class UpdateMonitor {
                     .putExtra(EXTRA_OPEN_UPDATES, true);
             PendingIntent pending = PendingIntent.getActivity(c, NOTIFICATION, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             manager.notify(NOTIFICATION, new NotificationCompat.Builder(c, CHANNEL)
-                    .setSmallIcon(R.drawable.ic_stat_timer).setColor(0xFFDC2626)
+                    .setSmallIcon(R.drawable.ic_launcher_monochrome).setColor(0xFFDC2626)
                     .setContentTitle("Pizza · Nuova versione " + version + " disponibile")
                     .setContentText("Apri per verificare e installare l'aggiornamento.")
                     .setContentIntent(pending).setAutoCancel(true).build());

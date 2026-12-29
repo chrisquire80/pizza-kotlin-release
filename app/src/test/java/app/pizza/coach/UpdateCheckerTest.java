@@ -95,4 +95,27 @@ public class UpdateCheckerTest {
         assertFalse(UpdateChecker.compatibleIdentity("app.pizza.coach", "app.pizza.coach", VERSION, VERSION, 18, 18));
         assertFalse(UpdateChecker.compatibleIdentity("app.pizza.coach", "app.pizza.coach", VERSION, VERSION, 17, 18));
     }
+    @Test public void actualPizza120SidecarIsRecognized() {
+        String digest = "f50093d2a24d1c08c966e7b99da12c53148c806198a7d116ad76f8158fa05515";
+        assertTrue(UpdateChecker.validSidecar(digest + "  pizza-1.7.20.apk\n", "1.7.20", digest));
+    }
+    @Test public void finalCanonicalPathAndBytesAreChecked() throws Exception {
+        java.nio.file.Path cache = java.nio.file.Files.createTempDirectory("pizza-update-test");
+        java.nio.file.Path dir = java.nio.file.Files.createDirectory(cache.resolve("updates"));
+        byte[] content = new byte[] {1, 2, 3};
+        String digest = "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81";
+        java.io.File file = dir.resolve("pizza-" + VERSION + "-" + digest + ".apk").toFile();
+        java.nio.file.Files.write(file.toPath(), content);
+        assertTrue(UpdateChecker.validFinalPath(cache.toFile(), file, VERSION, digest));
+        assertTrue(UpdateChecker.matchesApkBytes(file, 3, digest));
+        assertFalse(UpdateChecker.validFinalPath(cache.toFile(), cache.resolve(file.getName()).toFile(), VERSION, digest));
+        assertFalse(UpdateChecker.validFinalPath(cache.toFile(), file, "1.7.22", digest));
+        java.nio.file.Files.write(file.toPath(), new byte[]{1, 2, 4});
+        assertFalse(UpdateChecker.matchesApkBytes(file, 3, digest));
+        java.nio.file.Files.write(file.toPath(), content);
+        assertFalse(UpdateChecker.matchesApkBytes(file, 4, digest));
+        file.delete();
+        dir.toFile().delete();
+        cache.toFile().delete();
+    }
 }
