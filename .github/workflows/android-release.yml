@@ -58,6 +58,24 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Prefetch pinned Robolectric Android 33 artifact
+        run: |
+          set -euo pipefail
+          VERSION=13-robolectric-9030017-i7
+          ARTIFACT=android-all-instrumented-$VERSION
+          DIR="$HOME/.m2/repository/org/robolectric/android-all-instrumented/$VERSION"
+          BASE="https://repo.maven.apache.org/maven2/org/robolectric/android-all-instrumented/$VERSION"
+          mkdir -p "$DIR"
+          for EXT in jar pom; do
+            FILE="$ARTIFACT.$EXT"
+            curl --fail --silent --show-error --location --retry 4 --retry-delay 10 --max-time 120 "$BASE/$FILE.sha512" -o "$DIR/$FILE.sha512"
+            curl --fail --silent --show-error --location --retry 4 --retry-delay 10 --max-time 180 "$BASE/$FILE" -o "$DIR/$FILE.tmp"
+            HASH="$(tr -d '[:space:]' < "$DIR/$FILE.sha512")"
+            [[ "$HASH" =~ ^[[:xdigit:]]{128}$ ]]
+            printf '%s  %s\n' "$HASH" "$DIR/$FILE.tmp" | sha512sum --check
+            mv "$DIR/$FILE.tmp" "$DIR/$FILE"
+          done
+
       - name: Configure release signing
         env:
           KEYSTORE_B64: ${{ secrets.PIZZA_KEYSTORE_BASE64 }}
@@ -83,10 +101,23 @@ jobs:
             echo "::error::No signed release APK was produced. Refusing to publish an unsigned or debug build."
             exit 1
           fi
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
+          SIGNATURE=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK")
+          printf '%s\n' "$SIGNATURE"
+          # Verified against the published 1.7.19 release; never offer an incompatible signature.
+          EXPECTED_CERT=abccfba421baa535e1f21f55d9101d0ed48d80104c7bbcce11fb31de37db65bd
+          CERT=$(printf '%s\n' "$SIGNATURE" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}')
+          [ "$CERT" = "$EXPECTED_CERT" ] || { echo "::error::Release certificate differs from Pizza 1.7.19"; exit 1; }
           VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          CODE=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts)
+          [ "$CODE" -gt 17 ] || { echo "::error::Version code must supersede 1.7.19"; exit 1; }
+          BADGING=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK")
+          printf '%s\n' "$BADGING" | grep -F "package: name='app.pizza.coach' versionCode='$CODE' versionName='$VER'" >/dev/null
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF" != "refs/tags/android-v${VER}" ]]; then
+            echo "::error::Tag and APK version differ"; exit 1
+          fi
           mkdir -p dist
           cp "$APK" "dist/pizza-${VER}.apk"
+          (cd dist && sha256sum "pizza-${VER}.apk" > "pizza-${VER}.apk.sha256")
           echo "VER=$VER" >> "$GITHUB_ENV"
 
       - name: Publish GitHub Release
@@ -95,8 +126,11 @@ jobs:
         run: |
           set -euo pipefail
           TAG="android-v${VER}"
-          gh release delete "$TAG" --yes || true
-          gh release create "$TAG" "dist/pizza-${VER}.apk" \
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release already exists; refusing to replace published assets"; exit 1
+          fi
+          gh release create "$TAG" "dist/pizza-${VER}.apk" "dist/pizza-${VER}.apk.sha256" \
+            --verify-tag \
             --title "Pizza Android ${VER}" \
-            --notes "APK nativo Kotlin firmato con la chiave di rilascio Pizza (versionCode superiore a 1.0.3, applicationId app.pizza.coach). Sostituisce l'app già installata." \
+            --notes "APK nativo Kotlin firmato con la chiave di rilascio Pizza (applicationId app.pizza.coach). Diario e backup: salvataggi confermati, bozza preservata e ripristino sicuro. Aggiornamento sul posto." \
             --latest

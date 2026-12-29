@@ -58,6 +58,10 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     var draft by mutableStateOf(DiaryDraft())
     var notice by mutableStateOf("")
     var noticeScope by mutableStateOf("")
+    var diaryActionFailed by mutableStateOf(false)
+        private set
+    var backupActionFailed by mutableStateOf(false)
+        private set
     var weather by mutableStateOf(WeatherUi())
         private set
     private var forecastSamples: List<ProofWeather.Sample> = emptyList()
@@ -543,7 +547,8 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     fun exportBackup() { store.exportBackup(getApplication()) }
     fun importBackup(text: String) {
         val ok = store.importBackup(text)
-        notice = if (ok) "Backup ripristinato con successo!" else if (store.pendingSave) "Ripristino non riuscito: impossibile salvare. I dati precedenti sono rimasti intatti." else "File JSON non valido."
+        backupActionFailed = !ok
+        notice = if (ok) "Backup ripristinato con successo!" else store.backupImportError
         noticeScope = "backup"
         if (ok) {
             main.removeCallbacks(draftSave)
@@ -603,21 +608,41 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     fun saveDiary() {
         main.removeCallbacks(draftSave)
         draftPending = false
-        store.saveDiary(draft)
-        draft = DiaryDraft()
-        toast = if (store.pendingSave) "Pizzata in attesa di salvataggio" else "Pizzata salvata nel diario!"
+        val confirmed = store.saveDiary(draft)
+        diaryActionFailed = !confirmed
+        if (confirmed) {
+            draft = DiaryDraft()
+        } else {
+            // Retry saving only the draft; the entry itself requires another explicit tap.
+            draftPending = true
+            main.postDelayed(draftSave, 700L)
+        }
+        toast = if (confirmed) "Pizzata salvata nel diario!" else "Pizzata non salvata. Bozza e foto conservate: riprova."
         notice = toast.orEmpty()
         noticeScope = ""
-        haptic(if (store.pendingSave) "click" else "heavy")
+        haptic(if (confirmed) "heavy" else "click")
         publish()
     }
-    fun deleteDiary(index: Int) { store.deleteDiary(index); publish() }
+    fun deleteDiary(index: Int) {
+        val confirmed = store.deleteDiary(index)
+        diaryActionFailed = !confirmed
+        toast = if (confirmed) "Pizzata eliminata." else "Pizzata non eliminata: riprova."
+        notice = toast.orEmpty()
+        noticeScope = ""
+        publish()
+    }
     fun repeatDiary(index: Int) {
         if (store.repeatDiary(index)) {
+            diaryActionFailed = false
             tab = Tab.IMPASTO
             haptic("click")
-            publish()
+        } else {
+            diaryActionFailed = true
+            toast = "Ricetta non ricaricata."
+            notice = toast.orEmpty()
+            noticeScope = ""
         }
+        publish()
     }
     fun shareCard(index: Int) { store.shareCard(getApplication(), index); haptic("click") }
     fun diaryTelegram(index: Int) {
@@ -911,6 +936,8 @@ class PizzaStore(private val ctx: Context) {
     private var lastSaveAttempt = 0L
     private var damaged = false
     private var recovered = false
+    var backupImportError = "File JSON non valido."
+        private set
     lateinit var state: JSONObject
     private lateinit var diary: JSONArray
     var lastTimerToast: String? = null
@@ -1105,14 +1132,21 @@ class PizzaStore(private val ctx: Context) {
     }
 
     /** Explicit editor actions must not become pending background mutations on failure. */
-    private inline fun saveConfirmedChange(label: String, mutate: () -> Unit): Boolean {
+    private inline fun saveConfirmedChange(label: String, replaceDamaged: Boolean = false, mutate: () -> Unit): Boolean {
         val previousState = JSONObject(state.toString())
+        // Diary mutations below build a replacement array, never edit this snapshot in place.
+        val previousDiary = diary
         val wasPending = pendingSave
         val previousNotice = persistenceNotice
         val previousSaveAttempt = lastSaveAttempt
-        mutate()
-        if (save()) return true
+        try {
+            mutate()
+            if (save(replaceDamaged = replaceDamaged)) return true
+        } catch (_: Exception) {
+            // Restore the in-memory transaction too, including a failed preparation.
+        }
         state = previousState
+        diary = previousDiary
         pendingSave = wasPending
         lastSaveAttempt = previousSaveAttempt
         persistenceNotice = "$label: salvataggio non riuscito. I dati precedenti restano attivi." +
@@ -1529,7 +1563,9 @@ class PizzaStore(private val ctx: Context) {
         return changed
     }
 
-    fun saveDiary(draft: DiaryDraft) {
+    fun saveDiary(draft: DiaryDraft): Boolean {
+        // Keep the draft in the state snapshot even when called outside the ViewModel.
+        stageDraft(draft)
         val d = PizzaMath.calculateDough(recipe().toInput())
         val now = Calendar.getInstance()
         val iso = SimpleDateFormat("yyyy-MM-dd", Locale.ITALY).format(now.time)
@@ -1558,43 +1594,47 @@ class PizzaStore(private val ctx: Context) {
             .put("recipeYeastMode", state.optString("yeastMode"))
         val next = JSONArray().put(row)
         for (i in 0 until diary.length()) next.put(diary.get(i))
-        diary = next
-        state.remove("diaryDraft")
-        save()
+        return saveConfirmedChange("Pizzata non salvata") {
+            diary = next
+            state.remove("diaryDraft")
+        }
     }
 
-    fun deleteDiary(index: Int) {
-        if (index !in 0 until diary.length()) return
-        diary.remove(index)
-        save()
+    fun deleteDiary(index: Int): Boolean {
+        if (index !in 0 until diary.length()) return false
+        val next = JSONArray()
+        for (i in 0 until diary.length()) if (i != index) next.put(diary.get(i))
+        return saveConfirmedChange("Pizzata non eliminata") {
+            diary = next
+        }
     }
 
     fun repeatDiary(index: Int): Boolean {
         val row = diary.optJSONObject(index) ?: return false
         val snap = row.optJSONObject("recipeSnapshot") ?: return false
         if (!canRepeatDiaryRecipe(row)) return false
-        val sizing = row.optJSONObject("recipeSizing")
-        for (key in diarySizingKeys(row.optString("style"))) {
-            state.put(key, sizing!!.get(key))
+        return saveConfirmedChange("Ricetta non ricaricata") {
+            val sizing = row.optJSONObject("recipeSizing")
+            for (key in diarySizingKeys(row.optString("style"))) {
+                state.put(key, sizing!!.get(key))
+            }
+            val historicalFlour = row.optString("recipeFlourId").ifBlank {
+                PizzaMath.FLOUR_CATALOG.firstOrNull {
+                    it.name == snap.optString("flour1Name") && it.w == snap.optInt("flour1W")
+                }?.id ?: "custom"
+            }
+            state.put("flour1Id", historicalFlour)
+            row.optString("recipeYeastMode").takeIf { it in setOf("lbf", "lsa", "lsi") }?.let { state.put("yeastMode", it) }
+            resetTimelineForRecipe()
+            val recipe = recipeObj()
+            recipe.remove("mixedTrays")
+            val it = snap.keys()
+            while (it.hasNext()) {
+                val k = it.next()
+                recipe.put(k, snap.get(k))
+            }
+            row.optString("style").takeIf { it.isNotBlank() }?.let { state.put("style", it) }
         }
-        val historicalFlour = row.optString("recipeFlourId").ifBlank {
-            PizzaMath.FLOUR_CATALOG.firstOrNull {
-                it.name == snap.optString("flour1Name") && it.w == snap.optInt("flour1W")
-            }?.id ?: "custom"
-        }
-        state.put("flour1Id", historicalFlour)
-        row.optString("recipeYeastMode").takeIf { it in setOf("lbf", "lsa", "lsi") }?.let { state.put("yeastMode", it) }
-        resetTimelineForRecipe()
-        val recipe = recipeObj()
-        recipe.remove("mixedTrays")
-        val it = snap.keys()
-        while (it.hasNext()) {
-            val k = it.next()
-            recipe.put(k, snap.get(k))
-        }
-        row.optString("style").takeIf { it.isNotBlank() }?.let { state.put("style", it) }
-        save()
-        return true
     }
 
     fun diaryMessage(index: Int): String? {
@@ -1638,20 +1678,28 @@ class PizzaStore(private val ctx: Context) {
     }
 
     fun importBackup(text: String): Boolean {
+        backupImportError = "File JSON non valido: nessun dato è stato sostituito."
         return try {
             val parsed = JSONObject(text)
-            if (!parsed.has("state") || !parsed.has("diary")) return false
-            val newState = overlay(defaultState(), parsed.getJSONObject("state"))
+            val importedState = parsed.getJSONObject("state")
             val newDiary = parsed.getJSONArray("diary")
-            val oldState = state
-            val oldDiary = diary
-            state = newState
-            diary = newDiary
-            // No timer/alarm mutations before the restored state is durably written.
-            if (!save(replaceDamaged = true)) { state = oldState; diary = oldDiary; false } else {
-                if (rollBake()) save()
-                true
+            // Legacy diary objects remain readable, including incomplete recipes. Do not silently drop malformed rows.
+            if ((0 until newDiary.length()).any { newDiary.optJSONObject(it) == null }) return false
+            for (key in listOf("recipe", "diaryDraft", "doneSteps", "doneStepAt", "doneStepPlannedAt", "shopCounts", "shopChecked", "tempLog")) {
+                if (importedState.has(key) && importedState.optJSONObject(key) == null) return false
             }
+            for (key in listOf("customPresets", "personalFlours", "extraTimers")) {
+                if (importedState.has(key) && importedState.optJSONArray(key) == null) return false
+            }
+            val newState = overlay(defaultState(), importedState)
+            // Normalize an expired plan before the single atomic journal write.
+            val confirmed = saveConfirmedChange("Ripristino non riuscito", replaceDamaged = true) {
+                state = newState
+                diary = newDiary
+                rollBake()
+            }
+            backupImportError = if (confirmed) "" else "Ripristino non riuscito: impossibile salvare. I dati precedenti sono rimasti intatti."
+            confirmed
         } catch (_: Exception) { false }
     }
 
