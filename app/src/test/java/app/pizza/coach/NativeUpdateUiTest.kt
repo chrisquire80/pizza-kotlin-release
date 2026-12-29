@@ -21,7 +21,7 @@ class NativeUpdateFixtureApp : Application() {
         val apk = UpdateChecker.expectedUrl(version)
         val data = JSONObject().put("ok", true).put("hasUpdate", true).put("latest", version)
             .put("apkUrl", apk).put("sidecarUrl", apk + ".sha256").put("sha256", "0".repeat(64)).put("bytes", 1234L)
-        getSharedPreferences("pizza_update_monitor", Context.MODE_PRIVATE).edit()
+        getSharedPreferences("pizza_update_monitor", Context.MODE_PRIVATE).edit().clear()
             .putBoolean("automatic", false).putBoolean("notification_permission_asked", true)
             .putString("available", data.toString()).putInt("checked_build", BuildConfig.VERSION_CODE)
             .putLong("last_success", 1700000000000L).commit()
@@ -39,8 +39,16 @@ class NativeUpdateUiTest {
         compose.runOnIdle {
             org.junit.Assert.assertNotNull("Synthetic cache must be valid", UpdateMonitor.cached(compose.activity))
             org.junit.Assert.assertFalse("Network check disabled for fixture", UpdateMonitor.enabled(compose.activity))
-            // Deliver the persisted metadata exactly as the production ON_RESUME/tick does.
             val vm = androidx.lifecycle.ViewModelProvider(compose.activity)[PizzaViewModel::class.java]
+            val app = vm.getApplication<Application>()
+            val cached = requireNotNull(UpdateMonitor.cached(compose.activity))
+            // Simulate a completed worker write while the UI is open, using exactly the app
+            // context the ViewModel reads; no network or private real data.
+            app.getSharedPreferences("pizza_update_monitor", Context.MODE_PRIVATE).edit()
+                .putBoolean("automatic", false).putString("available", cached.toString())
+                .putInt("checked_build", BuildConfig.VERSION_CODE).putLong("last_success", 1700000000000L).commit()
+            org.junit.Assert.assertNotNull("Synthetic cache visible from ViewModel application", UpdateMonitor.cached(app))
+            // Deliver persisted metadata exactly as the production ON_RESUME/tick does.
             vm.refreshUpdateState()
             org.junit.Assert.assertEquals("Synthetic cache must reach the ViewModel (state ${vm.updateStatus})", "99.99.99", vm.update?.latest)
         }

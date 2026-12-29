@@ -27,7 +27,10 @@ final class UpdateMonitor {
     static boolean enabled(Context c) { return prefs(c).getBoolean("automatic", true); }
     static void setEnabled(Context c, boolean enabled) {
         synchronized (NOTIFY_LOCK) {
-            prefs(c).edit().putBoolean("automatic", enabled).apply();
+            SharedPreferences p = prefs(c);
+            if (enabled != p.getBoolean("automatic", true)) {
+                p.edit().putBoolean("automatic", enabled).putLong("automatic_generation", p.getLong("automatic_generation", 0) + 1).apply();
+            }
             if (!enabled) c.getSystemService(NotificationManager.class).cancel(NOTIFICATION);
         }
     }
@@ -45,34 +48,48 @@ final class UpdateMonitor {
             return UpdateChecker.validUpdate(data) ? data : null;
         } catch (Exception ignored) { return null; }
     }
-    static boolean check(Context context, boolean force) {
+    interface CheckSource { JSONObject fetch() throws Exception; }
+    static boolean check(Context context, boolean force) { return check(context, force, UpdateChecker::check); }
+    static boolean check(Context context, boolean force, CheckSource source) {
         Context c = context.getApplicationContext();
         synchronized (CHECK_LOCK) {
             SharedPreferences p = prefs(c);
             long now = System.currentTimeMillis();
-            int previous = p.getInt("checked_build", 0);
-            if (!UpdatePolicy.shouldCheck(force, enabled(c), BuildConfig.VERSION_CODE, previous,
-                    p.getLong("last_success", 0), p.getLong("last_attempt", 0), now)) {
-                if (!force) tryNotify(c);
-                return true;
+            long automaticGeneration;
+            synchronized (NOTIFY_LOCK) {
+                automaticGeneration = p.getLong("automatic_generation", 0);
+                int previous = p.getInt("checked_build", 0);
+                if (!UpdatePolicy.shouldCheck(force, enabled(c), BuildConfig.VERSION_CODE, previous,
+                        p.getLong("last_success", 0), p.getLong("last_attempt", 0), now)) {
+                    if (!force) tryNotify(c);
+                    return true;
+                }
+                SharedPreferences.Editor start = p.edit().putInt("checked_build", BuildConfig.VERSION_CODE).putLong("last_attempt", now);
+                if (previous != BuildConfig.VERSION_CODE) start.remove("last_success").remove("error");
+                // Cache validation already rejects installed/old versions; preserve a previously
+                // known newer candidate until a fresh successful answer replaces it.
+                start.apply();
             }
-            SharedPreferences.Editor start = p.edit().putInt("checked_build", BuildConfig.VERSION_CODE).putLong("last_attempt", now);
-            if (previous != BuildConfig.VERSION_CODE) start.remove("last_success").remove("error").remove("available");
-            start.apply();
             try {
-                JSONObject result = UpdateChecker.check();
-                SharedPreferences.Editor done = p.edit().putLong("last_success", System.currentTimeMillis()).putBoolean("error", false);
-                if (result.optBoolean("hasUpdate")) {
-                    if (!UpdateChecker.validUpdate(result)) throw new IllegalArgumentException("Invalid update metadata");
-                    done.putString("available", result.toString());
-                } else done.remove("available");
-                done.apply();
-                if (!result.optBoolean("hasUpdate")) {
-                    try { c.getSystemService(NotificationManager.class).cancel(NOTIFICATION); } catch (Exception ignored) { }
-                } else if (!force) tryNotify(c);
-                return true;
+                JSONObject result = source.fetch();
+                synchronized (NOTIFY_LOCK) {
+                    if (!force && (!enabled(c) || p.getLong("automatic_generation", 0) != automaticGeneration)) return true;
+                    SharedPreferences.Editor done = p.edit().putLong("last_success", System.currentTimeMillis()).putBoolean("error", false);
+                    if (result.optBoolean("hasUpdate")) {
+                        if (!UpdateChecker.validUpdate(result)) throw new IllegalArgumentException("Invalid update metadata");
+                        done.putString("available", result.toString());
+                    } else done.remove("available");
+                    done.apply();
+                    if (!result.optBoolean("hasUpdate")) {
+                        try { c.getSystemService(NotificationManager.class).cancel(NOTIFICATION); } catch (Exception ignored) { }
+                    } else if (!force) tryNotify(c);
+                    return true;
+                }
             } catch (Exception ignored) {
-                p.edit().putBoolean("error", true).apply();
+                synchronized (NOTIFY_LOCK) {
+                    if (!force && (!enabled(c) || p.getLong("automatic_generation", 0) != automaticGeneration)) return true;
+                    p.edit().putBoolean("error", true).apply();
+                }
                 return false; // Keep previously validated metadata, but never claim current on failure.
             }
         }

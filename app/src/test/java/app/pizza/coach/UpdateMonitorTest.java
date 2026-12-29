@@ -50,4 +50,20 @@ public class UpdateMonitorTest {
         assertFalse(UpdateMonitor.enabled(app));
         assertNotNull(UpdateMonitor.cached(app)); // optional auto-check does not hide manual/cached availability.
     }
+    @Test public void inFlightAutomaticCheckCannotEraseCacheAfterOptOut() throws Exception {
+        Application app = RuntimeEnvironment.getApplication();
+        SharedPreferences p = app.getSharedPreferences("pizza_update_monitor", Context.MODE_PRIVATE);
+        String version = "99.99.99";
+        String apk = UpdateChecker.expectedUrl(version);
+        JSONObject data = new JSONObject().put("ok", true).put("hasUpdate", true).put("latest", version)
+            .put("apkUrl", apk).put("sidecarUrl", apk + ".sha256").put("sha256", "0".repeat(64)).put("bytes", 1000L);
+        p.edit().clear().putString("available", data.toString()).putInt("checked_build", BuildConfig.VERSION_CODE).commit();
+        assertTrue(UpdateMonitor.check(app, false, () -> {
+            UpdateMonitor.setEnabled(app, false);
+            return new JSONObject().put("ok", true).put("hasUpdate", false).put("latest", BuildConfig.VERSION_NAME);
+        }));
+        assertFalse(UpdateMonitor.enabled(app));
+        assertEquals(version, UpdateMonitor.cached(app).getString("latest"));
+        assertEquals(0L, UpdateMonitor.lastSuccess(app));
+    }
 }

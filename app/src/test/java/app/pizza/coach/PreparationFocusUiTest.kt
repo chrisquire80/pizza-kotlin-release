@@ -15,6 +15,7 @@ import org.robolectric.annotation.GraphicsMode
 class PreparationFocusFixtureApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        getSharedPreferences("pizza_update_monitor", android.content.Context.MODE_PRIVATE).edit().clear().putBoolean("automatic", false).putBoolean("notification_permission_asked", true).commit()
         PizzaStore.writeDefaults(this)
         getSharedPreferences("pizza_preparation_focus", Context.MODE_PRIVATE).edit().clear().commit()
         getSharedPreferences("pizza_kotlin_meta", Context.MODE_PRIVATE).edit().putString("seen", APP_VER).commit()

@@ -18,6 +18,7 @@ class PreparationPersistenceTest {
         PizzaStore.writeDefaults(app)
         val prefs = app.getSharedPreferences("pizza_preparation_focus", Context.MODE_PRIVATE)
         assertTrue(prefs.edit().clear().commit())
+        app.getSharedPreferences("pizza_update_monitor", android.content.Context.MODE_PRIVATE).edit().clear().putBoolean("automatic", false).commit()
         val vm = PizzaViewModel(app)
         vm.confirmWeigh("flour")
         assertEquals(setOf("flour"), vm.weighed)
