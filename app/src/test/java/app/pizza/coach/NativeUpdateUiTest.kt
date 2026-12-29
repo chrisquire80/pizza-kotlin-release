@@ -36,6 +36,17 @@ class NativeUpdateUiTest {
 
     @Test fun cachedBannerRoutesToSettingsWithoutStartingInstaller() {
         compose.waitForIdle()
+        compose.runOnIdle {
+            org.junit.Assert.assertNotNull("Synthetic cache must be valid", UpdateMonitor.cached(compose.activity))
+            org.junit.Assert.assertFalse("Network check disabled for fixture", UpdateMonitor.enabled(compose.activity))
+        }
+        try {
+            compose.waitUntil(10000L) {
+                compose.onAllNodesWithText("Apri aggiornamenti").fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: Throwable) {
+            throw AssertionError("Update banner absent: " + compose.onRoot(useUnmergedTree = true).printToString(), e)
+        }
         compose.onNodeWithText("Apri aggiornamenti").assertHasClickAction().performClick()
         compose.onNodeWithText("Aggiornamento app").assertExists()
         compose.onNodeWithText("Nuova versione 99.99.99 disponibile").assertExists()
