@@ -39,6 +39,10 @@ class NativeUpdateUiTest {
         compose.runOnIdle {
             org.junit.Assert.assertNotNull("Synthetic cache must be valid", UpdateMonitor.cached(compose.activity))
             org.junit.Assert.assertFalse("Network check disabled for fixture", UpdateMonitor.enabled(compose.activity))
+            // Deliver the persisted metadata exactly as the production ON_RESUME/tick does.
+            val vm = androidx.lifecycle.ViewModelProvider(compose.activity)[PizzaViewModel::class.java]
+            vm.refreshUpdateState()
+            org.junit.Assert.assertEquals("Synthetic cache must reach the ViewModel (state ${vm.updateStatus})", "99.99.99", vm.update?.latest)
         }
         try {
             compose.waitUntil(10000L) {

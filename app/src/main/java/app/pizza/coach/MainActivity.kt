@@ -152,6 +152,7 @@ private fun PizzaRoot(initialQuery: String?, initialUpdates: Boolean) {
     DisposableEffect(life, vm) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) vm.flushDraft()
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) vm.refreshUpdateState()
         }
         life.addObserver(observer)
         onDispose { life.removeObserver(observer); vm.flushDraft() }
@@ -171,6 +172,7 @@ private fun PizzaRoot(initialQuery: String?, initialUpdates: Boolean) {
                 perm.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         vm.applyIncomingUrl(initialQuery)
+        vm.refreshUpdateState()
         if (initialUpdates) vm.openUpdates()
     }
     LaunchedEffect(Unit) {
