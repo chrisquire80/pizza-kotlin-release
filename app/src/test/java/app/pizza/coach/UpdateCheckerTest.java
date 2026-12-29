@@ -5,6 +5,8 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import static org.junit.Assert.*;
 
 /** Exercise the real Android JSON implementation, not the mockable JVM stub. */
@@ -12,28 +14,85 @@ import static org.junit.Assert.*;
 @Config(sdk = 33)
 @GraphicsMode(GraphicsMode.Mode.LEGACY)
 public class UpdateCheckerTest {
-    @Test
-    public void updaterUsesNumericVersionsAndOfficialApkOnly() throws Exception {
-        org.json.JSONObject latest = new org.json.JSONObject()
-                .put("tag_name", "android-v1.7.12")
-                .put("assets", new org.json.JSONArray().put(new org.json.JSONObject()
-                        .put("browser_download_url", "https://github.com/chrisquire80/pizza-kotlin-release/releases/download/android-v1.7.12/pizza-1.7.12.apk")));
-        org.json.JSONObject available = UpdateChecker.parseRelease(latest, "1.7.9");
+    static final String VERSION = "1.7.21";
+    static final String URL = "https://github.com/chrisquire80/pizza-kotlin-release/releases/download/android-v1.7.21/pizza-1.7.21.apk";
+    static final String SHA = "0123456789abcdef".repeat(4);
+
+    static JSONObject release() throws Exception {
+        return new JSONObject().put("tag_name", "android-v" + VERSION)
+            .put("draft", false).put("prerelease", false)
+            .put("assets", new JSONArray()
+                .put(new JSONObject().put("name", "pizza-" + VERSION + ".apk")
+                    .put("browser_download_url", URL).put("size", 123456L).put("digest", "sha256:" + SHA))
+                .put(new JSONObject().put("name", "pizza-" + VERSION + ".apk.sha256")
+                    .put("browser_download_url", URL + ".sha256").put("size", 84)));
+    }
+    @Test public void stableUpdateReturnsIntegrityMetadata() throws Exception {
+        JSONObject available = UpdateChecker.parseRelease(release(), "1.7.9");
         assertTrue(available.getBoolean("ok"));
         assertTrue(available.getBoolean("hasUpdate"));
-        assertEquals("1.7.12", available.getString("latest"));
-        assertFalse(UpdateChecker.parseRelease(latest, "1.7.12").getBoolean("hasUpdate"));
-        assertFalse(UpdateChecker.parseRelease(latest, "1.7.13").getBoolean("hasUpdate"));
-        latest.put("assets", new org.json.JSONArray().put(new org.json.JSONObject()
-                .put("browser_download_url", "https://example.com/pizza-1.7.12.apk")));
+        assertEquals(VERSION, available.getString("latest"));
+        assertEquals(URL, available.getString("apkUrl"));
+        assertEquals(SHA, available.optString("sha256"));
+        assertEquals(123456L, available.optLong("bytes"));
+        assertEquals(URL + ".sha256", available.optString("sidecarUrl"));
+        assertFalse(UpdateChecker.parseRelease(release(), VERSION).getBoolean("hasUpdate"));
+        assertFalse(UpdateChecker.parseRelease(release(), "1.7.22").getBoolean("hasUpdate"));
+    }
+    @Test public void refusesDraftAndPrereleaseEvenWithStableLookingTag() throws Exception {
+        for (String flag : new String[]{"draft", "prerelease"}) {
+            JSONObject latest = release().put(flag, true);
+            try {
+                UpdateChecker.parseRelease(latest, "1.7.20");
+                fail("Draft or prerelease must not be offered");
+            } catch (IllegalArgumentException expected) { }
+        }
+    }
+    @Test public void newerReleaseWithMissingIntegrityIsError() throws Exception {
+        for (String field : new String[]{"digest", "size", "browser_download_url", "name"}) {
+            JSONObject latest = release();
+            latest.getJSONArray("assets").getJSONObject(0).remove(field);
+            try {
+                UpdateChecker.parseRelease(latest, "1.7.20");
+                fail("Missing " + field + " must be an error, not available or current");
+            } catch (IllegalArgumentException expected) { }
+        }
+    }
+    @Test public void missingOfficialSidecarIsError() throws Exception {
+        JSONObject latest = release();
+        latest.getJSONArray("assets").remove(1);
         try {
-            UpdateChecker.parseRelease(latest, "1.7.11");
-            fail("Missing official APK must be an error, not current");
+            UpdateChecker.parseRelease(latest, "1.7.20");
+            fail("Missing sidecar must not be offered");
         } catch (IllegalArgumentException expected) { }
-        latest.put("tag_name", "not-a-version");
+    }
+    @Test public void malformedTagOrWrongApkIsError() throws Exception {
+        JSONObject latest = release();
+        latest.getJSONArray("assets").getJSONObject(0).put("browser_download_url", "https://example.com/pizza-1.7.21.apk");
         try {
-            UpdateChecker.parseRelease(latest, "1.7.11");
-            fail("Invalid version must be an error");
+            UpdateChecker.parseRelease(latest, "1.7.20");
+            fail("Nonofficial URL must fail");
         } catch (IllegalArgumentException expected) { }
+        latest.put("tag_name", "android-v1.7.21-test");
+        try {
+            UpdateChecker.parseRelease(latest, "1.7.20");
+            fail("Invalid version must fail");
+        } catch (IllegalArgumentException expected) { }
+    }
+    @Test public void checksSidecarNameAndShaAndRejectsBadRedirect() throws Exception {
+        assertTrue(UpdateChecker.validSidecar(SHA + "  pizza-" + VERSION + ".apk\n", VERSION, SHA));
+        assertFalse(UpdateChecker.validSidecar(SHA + "  other.apk\n", VERSION, SHA));
+        assertFalse(UpdateChecker.validSidecar("0".repeat(64) + "  pizza-" + VERSION + ".apk", VERSION, SHA));
+        assertFalse(UpdateChecker.validSidecar(SHA + "  pizza-" + VERSION + ".apk\nextra", VERSION, SHA));
+        assertTrue(UpdateChecker.trustedDownload(new java.net.URL("https://release-assets.githubusercontent.com/abc")));
+        for(String url : new String[]{"http://github.com/x", "https://github.com.evil.example/x", "https://x@github.com/x", "https://github.com:444/x"})
+            assertFalse(UpdateChecker.trustedDownload(new java.net.URL(url)));
+    }
+    @Test public void verifiesIdentityWithExactVersionNameAndMonotoneVersionCode() {
+        assertTrue(UpdateChecker.compatibleIdentity("app.pizza.coach", "app.pizza.coach", VERSION, VERSION, 19, 18));
+        assertFalse(UpdateChecker.compatibleIdentity("other.app", "app.pizza.coach", VERSION, VERSION, 19, 18));
+        assertFalse(UpdateChecker.compatibleIdentity("app.pizza.coach", "app.pizza.coach", "1.7.22", VERSION, 20, 18));
+        assertFalse(UpdateChecker.compatibleIdentity("app.pizza.coach", "app.pizza.coach", VERSION, VERSION, 18, 18));
+        assertFalse(UpdateChecker.compatibleIdentity("app.pizza.coach", "app.pizza.coach", VERSION, VERSION, 17, 18));
     }
 }

@@ -66,28 +66,36 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val initialQuery = intent?.data?.query
-        setContent { Root(initialQuery) }
+        val initialUpdates = intent?.getBooleanExtra(UpdateMonitor.EXTRA_OPEN_UPDATES, false) == true
+        intent?.removeExtra(UpdateMonitor.EXTRA_OPEN_UPDATES)
+        runCatching { UpdateWorker.schedule(this) }
+        setContent { Root(initialQuery, initialUpdates) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingQuery = intent.data?.query
+        if (intent.getBooleanExtra(UpdateMonitor.EXTRA_OPEN_UPDATES, false)) {
+            pendingUpdates = true
+            intent.removeExtra(UpdateMonitor.EXTRA_OPEN_UPDATES)
+        }
     }
 
     companion object {
         @Volatile var pendingQuery: String? = null
+        @Volatile var pendingUpdates = false
     }
 }
 
 @Composable
-private fun Root(initialQuery: String?) {
+private fun Root(initialQuery: String?, initialUpdates: Boolean) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var ready by remember { mutableStateOf(PizzaStore.exists(ctx)) }
     if (!ready) {
         MigrationScreen { ready = true }
     } else {
-        PizzaRoot(initialQuery)
+        PizzaRoot(initialQuery, initialUpdates)
     }
 }
 
@@ -137,7 +145,7 @@ private fun MigrationScreen(onDone: () -> Unit) {
 }
 
 @Composable
-private fun PizzaRoot(initialQuery: String?) {
+private fun PizzaRoot(initialQuery: String?, initialUpdates: Boolean) {
     val vm: PizzaViewModel = viewModel()
     val ui = vm.ui
     val life = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -149,10 +157,21 @@ private fun PizzaRoot(initialQuery: String?) {
         onDispose { life.removeObserver(observer); vm.flushDraft() }
     }
     val snack = remember { SnackbarHostState() }
-    val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        vm.refreshUpdateState()
+        if (granted) runCatching { UpdateMonitor.notifyCached(context) }
+    }
     LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= 33) perm.launch(Manifest.permission.POST_NOTIFICATIONS)
+        // Keep the existing initial timer permission request, but never repeatedly ask after denial.
+        val prefs = context.getSharedPreferences("pizza_update_monitor", android.content.Context.MODE_PRIVATE)
+        if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("notification_permission_asked", false)) {
+            prefs.edit().putBoolean("notification_permission_asked", true).apply()
+            if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                perm.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         vm.applyIncomingUrl(initialQuery)
+        if (initialUpdates) vm.openUpdates()
     }
     LaunchedEffect(Unit) {
         while (true) {
@@ -160,6 +179,10 @@ private fun PizzaRoot(initialQuery: String?) {
             if (q != null) {
                 MainActivity.pendingQuery = null
                 vm.applyIncomingUrl(q)
+            }
+            if (MainActivity.pendingUpdates) {
+                MainActivity.pendingUpdates = false
+                vm.openUpdates()
             }
             vm.tick()
             delay(1000)
@@ -270,9 +293,10 @@ private fun PizzaRoot(initialQuery: String?) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Column(Modifier.weight(1f).padding(end = 8.dp)) {
                                             Text("Nuova versione ${upd.latest} disponibile", color = colors.accent2, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.labelMedium)
-                                            if (vm.updateInstallError) Text("Download non riuscito. Riprova.", color = colors.warn, style = MaterialTheme.typography.labelSmall)
+                                            vm.updateInstallError?.let { Text(it, color = colors.warn, style = MaterialTheme.typography.labelSmall) }
+                                            vm.updateProgress?.let { Text("Download… $it%", color = colors.muted, style = MaterialTheme.typography.labelSmall) }
                                         }
-                                        PizzaButton("Aggiorna", { vm.installUpdate() }, Btn.Primary, compact = true, brandPrimary = true)
+                                        PizzaButton("Apri aggiornamenti", { vm.openUpdates() }, Btn.Primary, compact = true, brandPrimary = true, enabled = !vm.updateBusy)
                                     }
                                 }
                             }
@@ -281,7 +305,7 @@ private fun PizzaRoot(initialQuery: String?) {
                                 Tab.TIMELINE -> TimelineScreen(vm)
                                 Tab.SPESA -> SpesaScreen(vm)
                                 Tab.DIARIO -> DiarioScreen(vm)
-                                Tab.ALTRO -> AltroScreen(vm)
+                                Tab.ALTRO -> androidx.compose.runtime.key(vm.updateFocus) { AltroScreen(vm) }
                             }
                         }
                     }

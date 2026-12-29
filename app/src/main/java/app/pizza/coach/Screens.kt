@@ -626,17 +626,38 @@ fun AltroScreen(vm: PizzaViewModel) {
                 }
             }
             when (vm.updateStatus) {
+                UpdateStatus.IDLE -> Muted("Nessun controllo riuscito")
                 UpdateStatus.CHECKING -> Muted("Controllo aggiornamenti…")
                 UpdateStatus.CURRENT -> Notice("Sei già all’ultima versione")
                 UpdateStatus.AVAILABLE -> vm.update?.let { Badge("Nuova versione ${it.latest} disponibile") }
                 UpdateStatus.ERROR -> Notice("Controllo non riuscito. Riprova.", ok = false)
             }
-            if (vm.updateInstallError) Notice("Download non riuscito. Riprova.", ok = false)
-            PizzaButton("Controlla aggiornamenti", { vm.checkUpdate() }, Btn.Primary, fill = true, modifier = Modifier.fillMaxWidth(), brandPrimary = true)
+            if (vm.updateStatus != UpdateStatus.AVAILABLE) vm.update?.let {
+                Badge("Ultima versione rilevata: ${it.latest}")
+            }
+            vm.updateInstallError?.let { Notice(it, ok = false) }
+            vm.updateNotice?.let { Muted(it) }
+            vm.updateProgress?.let { Muted("Download… $it% · verifica integrità e firma prima dell’installazione") }
+            PizzaButton("Controlla aggiornamenti", { vm.checkUpdate() }, Btn.Primary, fill = true, modifier = Modifier.fillMaxWidth(), brandPrimary = true, enabled = !vm.updateBusy)
             vm.update?.let {
-                PizzaButton("Aggiorna", { vm.installUpdate() }, Btn.Primary, fill = true, modifier = Modifier.fillMaxWidth(), brandPrimary = true)
+                PizzaButton("Aggiorna", { vm.installUpdate(act as MainActivity) }, Btn.Primary, fill = true, modifier = Modifier.fillMaxWidth(), brandPrimary = true, enabled = !vm.updateBusy)
             }
             PizzaButton("Novità", { vm.openChangelog() }, Btn.Secondary, fill = true, modifier = Modifier.fillMaxWidth())
+            SettingLine("Controllo automatico", "All’avvio e periodicamente (circa ogni 6 ore), senza download automatico.") {
+                PizzaButton(if (vm.autoUpdateCheck) "Attivo" else "Spento",
+                    { vm.setAutomaticUpdates(!vm.autoUpdateCheck) },
+                    if (vm.autoUpdateCheck) Btn.Primary else Btn.Secondary, compact = true, enabled = !vm.updateBusy)
+            }
+            Muted(if (vm.updateLastSuccess > 0L) "Ultimo controllo riuscito · " +
+                java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.ITALIAN).format(java.util.Date(vm.updateLastSuccess))
+                else "Nessun controllo riuscito")
+            if (!vm.updateNotificationsAllowed && vm.autoUpdateCheck) {
+                Muted("Notifiche non consentite. Gli aggiornamenti restano visibili nell’app.")
+                PizzaButton("Impostazioni notifiche aggiornamenti", {
+                    ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+                }, Btn.Secondary, compact = true)
+            }
+            Muted("Scarica solo versioni stabili di Pizza. Il file viene verificato prima dell’installazione; Android chiederà conferma.")
         }
         PlaceCard(vm)
         PizzaCard {
