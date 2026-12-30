@@ -7,6 +7,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.net.Uri;
 import android.os.Build;
+import android.os.SystemClock;
 import androidx.core.content.FileProvider;
 
 import org.json.JSONArray;
@@ -25,6 +26,9 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.nio.file.Files;
 
 final class UpdateChecker {
     private static final String API = "https://api.github.com/repos/chrisquire80/pizza-kotlin-release/releases/latest";
@@ -72,7 +76,8 @@ final class UpdateChecker {
             sidecar.optLong("size") <= 0 || sidecar.optLong("size") > 1024)
             throw new IllegalArgumentException("Release integrity metadata missing");
         return result.put("apkUrl", expected).put("sha256", digest.substring(7).toLowerCase(Locale.ROOT))
-                .put("bytes", bytes).put("sidecarUrl", expected + ".sha256");
+                .put("bytes", bytes).put("sidecarUrl", expected + ".sha256")
+                .put("releaseNotes", UpdatePolicy.releaseNotes(release.opt("body") instanceof String ? (String) release.opt("body") : null));
     }
 
     /** Cached release data is never accepted if stale, malformed or for a different URL. */
@@ -86,6 +91,10 @@ final class UpdateChecker {
                     data.optString("sha256").matches("[a-f0-9]{64}") &&
                     data.optLong("bytes") > 0 && data.optLong("bytes") <= MAX_APK;
         } catch (IllegalArgumentException ignored) { return false; }
+    }
+
+    static String identity(JSONObject data) {
+        return validUpdate(data) ? data.optString("latest") + "/" + data.optString("sha256") + "/" + data.optLong("bytes") : "";
     }
 
     static JSONObject check() throws Exception {
@@ -147,25 +156,60 @@ final class UpdateChecker {
         return content != null && (content.trim().equals(expectedHash + "  " + filename) ||
                 content.trim().equals(expectedHash + " *" + filename));
     }
-    private static void verifySidecar(JSONObject update) throws Exception {
+    private static String publishedSidecar(JSONObject update) throws Exception {
         HttpURLConnection c = openDownload(update.getString("sidecarUrl"));
-        try {
-            String content = readText(c, 1024);
-            if (!validSidecar(content, update.getString("latest"), update.getString("sha256")))
-                throw new IllegalArgumentException("Checksum pubblicato non corrispondente");
-        } finally { c.disconnect(); }
+        try { return readText(c, 1024); }
+        finally { c.disconnect(); }
+    }
+    private static void verifySidecar(JSONObject update) throws Exception {
+        if (!validSidecar(publishedSidecar(update), update.getString("latest"), update.getString("sha256")))
+            throw new IllegalArgumentException("Checksum pubblicato non corrispondente");
+    }
+    interface CurrentRelease { JSONObject fetch() throws Exception; }
+    interface CurrentSidecar { String fetch(JSONObject metadata) throws Exception; }
+    static final class InstallPreflightException extends IllegalStateException {
+        InstallPreflightException(String message) { super(message); }
+    }
+
+    /** At the actual Install tap, corroborate cached identity with the authoritative current
+     * stable release and its published sidecar. Withdrawal, replacement or offline fail closed. */
+    static JSONObject confirmPublishedCandidate(JSONObject offered, CurrentRelease release, CurrentSidecar sidecar) throws Exception {
+        JSONObject current;
+        try { current = release.fetch(); }
+        catch (Exception offline) {
+            throw new InstallPreflightException("Rilascio ufficiale non verificabile. Controlla la rete e riprova.");
+        }
+        String id = identity(offered);
+        if (id.isEmpty() || !id.equals(identity(current)))
+            throw new InstallPreflightException("Il rilascio ufficiale è cambiato o non è più disponibile. Controlla aggiornamenti.");
+        String checksum;
+        try { checksum = sidecar.fetch(current); }
+        catch (Exception offline) {
+            throw new InstallPreflightException("Checksum pubblicato non verificabile. Controlla la rete e riprova.");
+        }
+        if (!validSidecar(checksum, current.getString("latest"), current.getString("sha256")))
+            throw new InstallPreflightException("Checksum pubblicato modificato. Installazione bloccata. Controlla aggiornamenti.");
+        return current;
     }
 
     interface Progress { void report(int percent); }
+    /** One unique cancellation token per explicitly requested transfer. */
+    static final class DownloadCancellation {
+        private final AtomicBoolean cancelled = new AtomicBoolean(false);
+        void cancel() { cancelled.set(true); }
+        void check() { if (cancelled.get()) throw new CancellationException("Download annullato"); }
+    }
 
     /** Only final verified, private-cache files can ever produce this installer token. */
     static final class VerifiedApk {
         private final File file;
         private final String version, hash, packageName;
-        private final long bytes, lastModified;
+        private final long bytes, lastModified, createdAt;
+        private final AtomicBoolean consumed = new AtomicBoolean(false);
         private VerifiedApk(File file, String version, String hash, long bytes, String packageName) {
             this.file = file; this.version = version; this.hash = hash; this.bytes = bytes;
             this.packageName = packageName; this.lastModified = file.lastModified();
+            this.createdAt = SystemClock.elapsedRealtime();
         }
     }
     private static File finalFile(File dir, String version, String hash) {
@@ -191,37 +235,55 @@ final class UpdateChecker {
         }
         return count == expected && hex(sha.digest()).equals(digest);
     }
-    private static VerifiedApk verifyForInstall(Context context, File file, JSONObject update) throws Exception {
+    private static void verifyFinal(Context context, File file, JSONObject update) throws Exception {
         String digest = update.getString("sha256"), version = update.getString("latest");
         long bytes = update.getLong("bytes");
         if (!validUpdate(update) || !validFinalPath(context.getCacheDir(), file, version, digest) ||
             !matchesApkBytes(file, bytes, digest))
             throw new IllegalArgumentException("APK finale non valido");
         verifyPackage(context, file, update);
-        return new VerifiedApk(file.getCanonicalFile(), version, digest, bytes, context.getPackageName());
+    }
+    private static File stagedFile(Context context, JSONObject update) {
+        return finalFile(new File(context.getCacheDir(), "updates"), update.optString("latest"), update.optString("sha256"));
+    }
+
+    /** Explicit Install tap: re-hash and check package/current signing certificate off the UI thread;
+     * only this method can mint the short-lived one-shot handoff token. */
+    static VerifiedApk prepareInstall(Context context, JSONObject update) throws Exception {
+        JSONObject current = confirmPublishedCandidate(update, UpdateChecker::check, UpdateChecker::publishedSidecar);
+        File file = stagedFile(context, current);
+        verifyFinal(context, file, current);
+        return new VerifiedApk(file.getCanonicalFile(), current.getString("latest"),
+                current.getString("sha256"), current.getLong("bytes"), context.getPackageName());
+    }
+
+    /** Same private directory: hard-link publication is atomic and never replaces an existing path.
+     * The unique .part remains ours to clean up. Fail closed if linking is unsupported. */
+    static void commitVerifiedStage(File stage, File out) throws Exception {
+        Files.createLink(out.toPath(), stage.toPath());
     }
 
     /** Atomic private-cache staging; only a user-initiated download reaches this method.
-     * Hash-addressed destinations are never overwritten if already verified. Every token
-     * is created after rechecking the canonical final file and the currently installed app. */
-    static synchronized VerifiedApk download(Context context, JSONObject update, Progress progress) throws Exception {
+     * Hash-addressed destinations are never replaced or deleted: only the unique
+     * temporary part is cleaned up. A download never returns an installer token. */
+    static synchronized void download(Context context, JSONObject update, DownloadCancellation cancellation, Progress progress) throws Exception {
+        cancellation.check();
         if (!validUpdate(update)) throw new IllegalArgumentException("Versione non valida o non più recente");
         verifySidecar(update);
+        cancellation.check();
         File dir = new File(context.getCacheDir().getCanonicalFile(), "updates");
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IllegalStateException("Impossibile creare la cache");
         File out = finalFile(dir, update.getString("latest"), update.getString("sha256"));
         if (!validFinalPath(context.getCacheDir(), out, update.getString("latest"), update.getString("sha256")))
             throw new IllegalArgumentException("Percorso cache non valido");
         if (out.exists()) {
-            try {
-                VerifiedApk verified = verifyForInstall(context, out, update);
-                progress.report(100);
-                return verified;
-            } catch (Exception invalidCache) {
-                if (!out.delete()) throw new IllegalStateException("Impossibile rimuovere APK non valido");
-            }
+            try { verifyFinal(context, out, update); }
+            catch (Exception invalidCache) { throw new IllegalStateException("APK in cache non valido. Nelle impostazioni Android di Pizza svuota solo la cache, non cancellare i dati, poi riprova."); }
+            cancellation.check();
+            progress.report(100);
+            return;
         }
-        File tmp = File.createTempFile("pizza-download-", ".apk", dir);
+        File tmp = File.createTempFile("pizza-download-", ".part.apk", dir);
         try {
             HttpURLConnection c = openDownload(update.getString("apkUrl"));
             try {
@@ -231,6 +293,7 @@ final class UpdateChecker {
                 try (InputStream is = c.getInputStream(); FileOutputStream os = new FileOutputStream(tmp)) {
                     byte[] buf = new byte[32768]; int n;
                     while ((n = is.read(buf)) != -1) {
+                        cancellation.check();
                         count += n;
                         if (count > expected) throw new IllegalArgumentException("Dimensione APK non valida");
                         hash.update(buf, 0, n);
@@ -242,10 +305,12 @@ final class UpdateChecker {
                 }
                 if (count != expected || !hex(hash.digest()).equals(update.getString("sha256")))
                     throw new IllegalArgumentException("Verifica integrità APK non riuscita");
+                cancellation.check();
                 verifyPackage(context, tmp, update);
-                if (out.exists() || !tmp.renameTo(out)) throw new IllegalStateException("Impossibile salvare APK");
-                try { return verifyForInstall(context, out, update); }
-                catch (Exception invalid) { out.delete(); throw invalid; }
+                cancellation.check();
+                commitVerifiedStage(tmp, out);
+                verifyFinal(context, out, update);
+                cancellation.check();
             } finally { c.disconnect(); }
         } finally { tmp.delete(); }
     }
@@ -274,11 +339,13 @@ final class UpdateChecker {
         if (a == null || b == null || a.length == 0 || b.length == 0 || !new HashSet<>(Arrays.asList(a)).equals(new HashSet<>(Arrays.asList(b))))
             throw new IllegalArgumentException("Firma APK diversa da Pizza installata. Aggiornamento bloccato.");
     }
-    /** Final hash/package/signer check ran off main in download(). No raw file is accepted.
-     * The app only writes verified hash-addressed files and the provider grants read access only.
-     * Assert cheap path/metadata invariants again at handoff; Android asks for installation consent. */
+    /** Final hash/package/signer check ran off main in prepareInstall(), after the Install tap.
+     * Consume this token once, recheck cheap path/metadata invariants at handoff, and let Android
+     * request installation consent. No raw file or download-completion callback is accepted. */
     static void install(Context context, VerifiedApk verified) throws Exception {
-        if (!context.getPackageName().equals(verified.packageName) ||
+        long age = SystemClock.elapsedRealtime() - verified.createdAt;
+        if (!verified.consumed.compareAndSet(false, true) || age < 0 || age > 15000L ||
+            !context.getPackageName().equals(verified.packageName) ||
             !validFinalPath(context.getCacheDir(), verified.file, verified.version, verified.hash) ||
             !verified.file.isFile() || verified.file.length() != verified.bytes ||
             verified.file.lastModified() != verified.lastModified)

@@ -630,6 +630,7 @@ fun AltroScreen(vm: PizzaViewModel) {
                 UpdateStatus.CHECKING -> Muted("Controllo aggiornamenti…")
                 UpdateStatus.CURRENT -> Notice("Sei già all’ultima versione")
                 UpdateStatus.AVAILABLE -> vm.update?.let { Badge("Nuova versione ${it.latest} disponibile") }
+                UpdateStatus.STALE -> Muted("Disponibilità da verificare: ultimo controllo non recente.")
                 UpdateStatus.ERROR -> Notice("Controllo non riuscito. Riprova.", ok = false)
             }
             if (vm.updateStatus != UpdateStatus.AVAILABLE) vm.update?.let {
@@ -640,7 +641,8 @@ fun AltroScreen(vm: PizzaViewModel) {
             vm.updateProgress?.let { Muted("Download… $it% · verifica integrità e firma prima dell’installazione") }
             PizzaButton("Controlla aggiornamenti", { vm.checkUpdate() }, Btn.Primary, fill = true, modifier = Modifier.fillMaxWidth(), brandPrimary = true, enabled = !vm.updateBusy)
             vm.update?.let {
-                PizzaButton("Aggiorna", { vm.installUpdate(act as MainActivity) }, Btn.Primary, fill = true, modifier = Modifier.fillMaxWidth(), brandPrimary = true, enabled = !vm.updateBusy)
+                PizzaButton(if (vm.updateStatus == UpdateStatus.AVAILABLE) "Aggiorna" else "Verifica disponibilità",
+                    { vm.openUpdateDialog() }, Btn.Primary, fill = true, modifier = Modifier.fillMaxWidth(), brandPrimary = true, enabled = !vm.updateBusy)
             }
             PizzaButton("Novità", { vm.openChangelog() }, Btn.Secondary, fill = true, modifier = Modifier.fillMaxWidth())
             SettingLine("Controllo automatico", "All’avvio e periodicamente (circa ogni 6 ore), senza download automatico.") {

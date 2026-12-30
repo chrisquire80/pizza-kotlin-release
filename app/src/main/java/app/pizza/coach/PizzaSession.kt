@@ -61,10 +61,23 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var updateFocus by mutableStateOf(0)
         private set
+    var updateDialogOpen by mutableStateOf(false)
+        private set
+    var updateStage by mutableStateOf(UpdateTransfer.Stage.AVAILABLE)
+        private set
+    var automaticUpdateVisible by mutableStateOf(false)
+        private set
+    private val transfer = UpdateTransfer()
+    private var downloadCancellation: UpdateChecker.DownloadCancellation? = null
     private var checkingUpdate = false
-    private var installingUpdate = false
+    private var manualOfferRequested = false
+    private var updateForeground = false
+    private var installerHandoffPaused = false
+    private var startupUpdateShown = false
     private var disposed = false
-    val updateBusy get() = updateStatus == UpdateStatus.CHECKING || updateProgress != null
+    val updateBusy get() = updateStatus == UpdateStatus.CHECKING || updateStage in setOf(
+        UpdateTransfer.Stage.DOWNLOADING, UpdateTransfer.Stage.CANCELLING,
+        UpdateTransfer.Stage.VERIFYING, UpdateTransfer.Stage.HANDOFF)
 
     var timer by mutableStateOf(TimerUi())
     var weighed by mutableStateOf(setOf<String>())
@@ -160,6 +173,7 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectTab(t: Tab) {
+        if (t != Tab.ALTRO) manualOfferRequested = false
         tab = t
         notice = ""
         noticeScope = ""
@@ -585,7 +599,74 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     fun openUpdates() {
         selectTab(Tab.ALTRO)
         updateFocus++
+        openUpdateDialog()
     }
+
+    fun setUpdateForeground(foreground: Boolean) {
+        updateForeground = foreground
+        // A completed manual check must not surprise the user on a later return.
+        if (!foreground) {
+            manualOfferRequested = false
+            if (transfer.stage() == UpdateTransfer.Stage.HANDOFF) {
+                installerHandoffPaused = true
+            } else if (transfer.invalidateInstall()) {
+                updateNotice = "Installazione sospesa. Torna in Pizza e tocca Installa aggiornamento."
+                publishTransfer()
+            }
+        } else if (installerHandoffPaused) {
+            installerHandoffPaused = false
+            if (transfer.completeHandoffReturn()) {
+                updateNotice = "Se l’installazione è stata annullata, puoi riprovare."
+                publishTransfer()
+            }
+        }
+    }
+
+    fun updateWorkflowBusy(): Boolean =
+        timer.running || ui.extra.any { !it.done && it.remainSec > 0 } ||
+            weighed.isNotEmpty() || (ui.done.isNotEmpty() && ui.timeline.any { it.id !in ui.done }) ||
+            ui.keepScreenOn || draftPending || store.pendingSave || showChangelog || askPreset
+
+    /** Only the short, untouched initial foreground window may prompt automatically.
+     * Periodic/background checks update cache and notifications, not the current screen. */
+    fun maybeOpenStartupUpdate(safeForeground: Boolean) {
+        if (UpdatePolicy.startupPrompt(safeForeground && updateForeground && tab == Tab.IMPASTO,
+                automaticUpdateVisible && updateStatus == UpdateStatus.AVAILABLE && !updateBusy,
+                updateWorkflowBusy() || updateDialogOpen, startupUpdateShown)) {
+            startupUpdateShown = true
+            updateDialogOpen = true
+        }
+    }
+
+    fun openUpdateDialog() {
+        refreshUpdateState()
+        if (updateStatus == UpdateStatus.AVAILABLE && update != null) {
+            startupUpdateShown = true
+            updateDialogOpen = true
+        } else if (checkingUpdate) manualOfferRequested = true
+        else checkUpdate(force = true)
+    }
+
+    fun dismissUpdateDialog(skip: Boolean = false) {
+        if (updateStage == UpdateTransfer.Stage.VERIFYING || updateStage == UpdateTransfer.Stage.HANDOFF) return
+        if (skip && (updateStage == UpdateTransfer.Stage.DOWNLOADING || updateStage == UpdateTransfer.Stage.CANCELLING)) return
+        val version = update?.latest
+        if (updateStage == UpdateTransfer.Stage.DOWNLOADING) cancelUpdateDownload()
+        if (version != null) {
+            val app = getApplication<Application>()
+            if (skip) UpdateMonitor.skip(app, version) else UpdateMonitor.later(app, version)
+        }
+        startupUpdateShown = true
+        updateDialogOpen = false
+        refreshUpdateState()
+    }
+
+    private fun publishTransfer() {
+        updateStage = transfer.stage()
+        updateProgress = if (updateStage == UpdateTransfer.Stage.DOWNLOADING || updateStage == UpdateTransfer.Stage.CANCELLING)
+            transfer.percent() else null
+    }
+
     fun refreshUpdateState() {
         val app = getApplication<Application>()
         autoUpdateCheck = UpdateMonitor.enabled(app)
@@ -593,27 +674,45 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         if (!updateNotificationsAllowed && notificationsNow) runCatching { UpdateMonitor.notifyCached(app) }
         updateNotificationsAllowed = notificationsNow
         updateLastSuccess = UpdateMonitor.lastSuccess(app)
-        if (checkingUpdate || installingUpdate) return
+        automaticUpdateVisible = UpdateMonitor.automaticOffer(app)
+        if (checkingUpdate || transfer.busy()) return
         val cached = UpdateMonitor.cached(app)
-        update = cached?.let { UpdateUi(it.optString("latest"), it.optString("apkUrl")) }
+        val offered = cached?.let {
+            UpdateUi(it.optString("latest"), UpdateChecker.identity(it),
+                UpdatePolicy.releaseNotes(it.optString("releaseNotes", "")))
+        }
+        if (offered?.identity != update?.identity) {
+            transfer.offer(offered?.identity.orEmpty())
+            publishTransfer()
+            updateInstallError = null
+            updateNotice = null
+        }
+        update = offered
         updateStatus = when {
             UpdateMonitor.lastError(app) -> UpdateStatus.ERROR
+            !UpdatePolicy.fresh(updateLastSuccess, System.currentTimeMillis()) ->
+                if (update != null || updateLastSuccess > 0) UpdateStatus.STALE else UpdateStatus.IDLE
             update != null -> UpdateStatus.AVAILABLE
-            updateLastSuccess > 0L -> UpdateStatus.CURRENT
-            else -> UpdateStatus.IDLE
+            else -> UpdateStatus.CURRENT
         }
+        if (update == null && updateDialogOpen && updateStatus == UpdateStatus.CURRENT) updateDialogOpen = false
     }
+
     fun setAutomaticUpdates(enabled: Boolean) {
         val app = getApplication<Application>()
         UpdateMonitor.setEnabled(app, enabled)
         autoUpdateCheck = enabled
+        refreshUpdateState()
         if (enabled) {
             runCatching { UpdateWorker.schedule(app) }
             checkUpdate(force = false)
         } else runCatching { UpdateWorker.cancel(app) }
     }
+
     fun checkUpdate(force: Boolean = true) {
-        if (checkingUpdate || installingUpdate) return
+        if (transfer.busy()) return
+        if (force) manualOfferRequested = true
+        if (checkingUpdate) return
         checkingUpdate = true
         updateStatus = UpdateStatus.CHECKING
         updateInstallError = null
@@ -625,20 +724,103 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
                 if (disposed) return@post
                 checkingUpdate = false
                 refreshUpdateState()
+                val manual = manualOfferRequested
+                manualOfferRequested = false
+                if (manual && updateForeground && tab == Tab.ALTRO &&
+                    updateStatus == UpdateStatus.AVAILABLE && !showChangelog && !askPreset) {
+                    startupUpdateShown = true
+                    updateDialogOpen = true
+                }
                 if (force) toast = when {
-                    !ok -> "Controllo non riuscito. Riprova."
+                    !ok || updateStatus == UpdateStatus.ERROR -> "Controllo non riuscito. Riprova."
+                    updateStatus == UpdateStatus.STALE || updateStatus == UpdateStatus.IDLE -> "Disponibilità da verificare. Riprova."
                     update != null -> "Nuova versione ${update?.latest} disponibile"
                     else -> "Sei già all’ultima versione"
                 }
             }
         }, "pizza-update-check").start()
     }
-    fun installUpdate(activity: MainActivity) {
-        if (checkingUpdate || installingUpdate) return
+
+    private fun updateMetadata(offered: UpdateUi): JSONObject? {
+        val app = getApplication<Application>()
+        return UpdateMonitor.freshCached(app)?.takeIf { UpdateChecker.identity(it) == offered.identity }
+    }
+
+    fun downloadUpdate() {
+        if (!updateDialogOpen || updateBusy || updateStatus != UpdateStatus.AVAILABLE) return
         val app = getApplication<Application>()
         val offered = update ?: return
-        val metadata = UpdateMonitor.cached(app)
-        if (metadata == null || metadata.optString("latest") != offered.latest) {
+        val metadata = updateMetadata(offered)
+        if (metadata == null) {
+            refreshUpdateState()
+            updateInstallError = "Disponibilità cambiata. Controlla di nuovo."
+            return
+        }
+        val job = transfer.beginDownload(offered.identity)
+        if (job == 0L) return
+        val cancellation = UpdateChecker.DownloadCancellation()
+        downloadCancellation = cancellation
+        updateInstallError = null
+        updateNotice = null
+        publishTransfer()
+        Thread({
+            try {
+                UpdateChecker.download(app, metadata, cancellation) { progress ->
+                    main.post { if (!disposed && transfer.progress(job, progress)) publishTransfer() }
+                }
+                main.post {
+                    if (disposed || downloadCancellation !== cancellation) return@post
+                    downloadCancellation = null
+                    val ready = transfer.downloaded(job)
+                    updateNotice = if (ready) "Download completato. Firma e SHA-256 verificati."
+                        else "Download annullato."
+                    publishTransfer()
+                    refreshUpdateState()
+                }
+            } catch (e: Exception) {
+                main.post {
+                    if (disposed || downloadCancellation !== cancellation) return@post
+                    downloadCancellation = null
+                    val cancelled = transfer.stage() == UpdateTransfer.Stage.CANCELLING
+                    if (!transfer.failed(job)) return@post
+                    updateNotice = if (cancelled) "Download annullato." else null
+                    updateInstallError = if (cancelled) null else updateError(e, "Download non riuscito. Riprova.")
+                    publishTransfer()
+                    refreshUpdateState()
+                }
+            }
+        }, "pizza-update-download").start()
+    }
+
+    fun cancelUpdateDownload() {
+        if (!transfer.cancel()) return
+        downloadCancellation?.cancel()
+        updateNotice = "Annullamento download…"
+        publishTransfer()
+    }
+
+    private fun updateError(error: Throwable, fallback: String): String =
+        if (error is IllegalArgumentException || error is IllegalStateException)
+            error.message?.takeIf { it.isNotBlank() } ?: fallback else fallback
+
+    private fun safeToInstall(): Boolean {
+        // Never start an upgrade if a pending recipe/diary write cannot be confirmed.
+        flushDraft()
+        return !store.pendingSave || store.save(syncNative = false)
+    }
+
+    private fun resumed(activity: MainActivity): Boolean =
+        !activity.isFinishing && !activity.isDestroyed &&
+            activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+
+    /** Separate, explicit install tap; download completion never opens Android's installer. */
+    fun installUpdate(activity: MainActivity) {
+        if (!updateDialogOpen || updateBusy || !resumed(activity) ||
+            updateStatus != UpdateStatus.AVAILABLE || updateStage != UpdateTransfer.Stage.READY) return
+        val app = getApplication<Application>()
+        val offered = update ?: return
+        val metadata = updateMetadata(offered)
+        if (metadata == null) {
             refreshUpdateState()
             updateInstallError = "Disponibilità cambiata. Controlla di nuovo."
             return
@@ -655,52 +837,57 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
             updateInstallError = "Impossibile aprire le impostazioni di installazione."
             return
         }
-        // Never start an upgrade if a pending recipe/diary write cannot be confirmed.
-        flushDraft()
-        if (store.pendingSave && !store.save(syncNative = false)) {
+        if (!safeToInstall()) {
             updateInstallError = "Salva le modifiche locali prima di aggiornare. Riprova."
             return
         }
-        installingUpdate = true
-        updateProgress = 0
+        val job = transfer.beginInstall(offered.identity)
+        if (job == 0L) return
+        publishTransfer()
         Thread({
             try {
-                val file = UpdateChecker.download(app, metadata) { progress ->
-                    main.post { if (!disposed && installingUpdate) updateProgress = progress }
-                }
+                val verified = UpdateChecker.prepareInstall(app, metadata)
                 main.post {
-                    if (disposed) return@post
-                    installingUpdate = false
-                    updateProgress = null
-                    // Activity might have gone into the background during download.
-                    if (activity.isFinishing || activity.isDestroyed ||
-                        !activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
-                        updateNotice = "APK verificato. Torna in Pizza e tocca Aggiorna."
+                    if (disposed || !transfer.installPending(job, offered.identity)) return@post
+                    if (!updateDialogOpen || !resumed(activity) || updateMetadata(offered) == null) {
+                        if (transfer.deferInstall(job)) {
+                            updateNotice = "Torna in Pizza e tocca Installa aggiornamento."
+                            publishTransfer()
+                            refreshUpdateState()
+                        }
                         return@post
                     }
-                    flushDraft()
-                    if (store.pendingSave && !store.save(syncNative = false)) {
-                        updateInstallError = "Modifiche locali non salvate. Aggiornamento sospeso."
+                    if (!safeToInstall()) {
+                        if (transfer.deferInstall(job)) {
+                            updateInstallError = "Modifiche locali non salvate. Aggiornamento sospeso."
+                            publishTransfer()
+                        }
                         return@post
                     }
-                    runCatching { UpdateChecker.install(activity, file) }.onSuccess {
-                        updateNotice = "APK verificato. Conferma l’installazione richiesta da Android."
+                    if (!transfer.verifiedForHandoff(job, offered.identity)) return@post
+                    runCatching { UpdateChecker.install(activity, verified) }.onSuccess {
+                        // Hold HANDOFF until an actual pause followed by resume; queued taps cannot start again.
+                        updateNotice = "Conferma l’installazione richiesta da Android."
                     }.onFailure { err ->
-                        updateInstallError = if (err is IllegalArgumentException) err.message ?: "APK non valido"
-                            else "Impossibile aprire l’installazione Android. Riprova."
+                        transfer.failed(job)
+                        updateInstallError = updateError(err, "Impossibile aprire l’installazione Android. Riprova.")
                     }
+                    publishTransfer()
+                    refreshUpdateState()
                 }
             } catch (e: Exception) {
                 main.post {
-                    if (disposed) return@post
-                    installingUpdate = false
-                    updateProgress = null
-                    updateInstallError = if (e is IllegalArgumentException || e is IllegalStateException)
-                        e.message?.takeIf { it.isNotBlank() } ?: "Download non riuscito. Riprova."
-                    else "Download non riuscito. Riprova."
+                    if (disposed || !transfer.installPending(job, offered.identity)) return@post
+                    // A publication/network preflight failure leaves only the locally verified file ready.
+                    // Another Install tap re-fetches official metadata and the sidecar; no stale token survives.
+                    if (e is UpdateChecker.InstallPreflightException) transfer.deferInstall(job)
+                    else transfer.failed(job)
+                    updateInstallError = updateError(e, "Verifica dell’APK non riuscita. Riprova.")
+                    publishTransfer()
+                    refreshUpdateState()
                 }
             }
-        }, "pizza-update-download").start()
+        }, "pizza-update-install-verify").start()
     }
     fun addMulti(sec: Int, label: String) {
         store.addMulti(sec, label)
@@ -727,6 +914,7 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     }
     override fun onCleared() {
         disposed = true
+        downloadCancellation?.cancel()
         flushDraft()
         super.onCleared()
     }
@@ -924,8 +1112,8 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
 enum class Tab(val label: String) { IMPASTO("Impasto"), TIMELINE("Timeline"), SPESA("Spesa"), DIARIO("Diario"), ALTRO("Altro") }
 
 data class TimerUi(val running: Boolean = false, val leftSec: Int = 0, val totalSec: Int = 80, val label: String = "Timer", val watchOnly: Boolean = false)
-enum class UpdateStatus { IDLE, CHECKING, CURRENT, AVAILABLE, ERROR }
-data class UpdateUi(val latest: String, val apkUrl: String)
+enum class UpdateStatus { IDLE, CHECKING, CURRENT, AVAILABLE, STALE, ERROR }
+data class UpdateUi(val latest: String, val identity: String, val releaseNotes: String)
 data class IslandUi(val enabled: Boolean, val permitted: Boolean)
 data class TelegramUi(val configured: Boolean, val hasToken: Boolean, val chatId: String)
 data class FridayUi(val enabled: Boolean, val hour: Int, val minute: Int) {

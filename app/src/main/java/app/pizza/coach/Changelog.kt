@@ -3,6 +3,10 @@ package app.pizza.coach
 data class ChangelogRelease(val version: String, val date: String, val items: List<String>)
 
 val PIZZA_CHANGELOG = listOf(
+    ChangelogRelease("v1.7.22", "30/12/2026", listOf(
+        "Nuova finestra Aggiornamento app con versione attuale e nuova, note reali del rilascio, avanzamento del download e opzioni Più tardi / Salta questa versione.",
+        "Dopo il download verificato, tocca Installa aggiornamento per chiedere conferma ad Android. I controlli di integrità, firma, versione e salvataggio dei dati restano attivi."
+    )),
     ChangelogRelease("v1.7.21", "30/12/2026", listOf(
         "Aggiornamenti Android: controllo automatico all’avvio e ogni 6 ore, avviso di nuova versione e ultimo controllo visibile in Altro.",
         "Download con avanzamento e verifica di checksum, pacchetto, versione e firma; l’installazione richiede la conferma Android. Ricette e impostazioni restano intatte."
@@ -101,4 +105,4 @@ val PIZZA_CHANGELOG = listOf(
     ))
 )
 
-const val APP_VER = "v1.7.21"
+const val APP_VER = "v1.7.22"

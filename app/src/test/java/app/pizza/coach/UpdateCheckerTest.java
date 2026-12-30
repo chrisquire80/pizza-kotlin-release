@@ -27,6 +27,73 @@ public class UpdateCheckerTest {
                 .put(new JSONObject().put("name", "pizza-" + VERSION + ".apk.sha256")
                     .put("browser_download_url", URL + ".sha256").put("size", 84)));
     }
+    @Test public void releaseNotesComeOnlyFromStableMetadataAndAreBounded() throws Exception {
+        JSONObject r = release().put("body", "Novità\nCorrezione\u202e");
+        assertEquals("Novità\nCorrezione", UpdateChecker.parseRelease(r, "1.7.20").getString("releaseNotes"));
+        assertEquals("", UpdateChecker.parseRelease(release(), "1.7.20").getString("releaseNotes"));
+        r.put("body", "A".repeat(9000));
+        assertTrue(UpdateChecker.parseRelease(r, "1.7.20").getString("releaseNotes").length() <= 6000);
+        r.put("body", new JSONObject().put("html", "not a string"));
+        assertEquals("", UpdateChecker.parseRelease(r, "1.7.20").getString("releaseNotes"));
+    }
+    @Test public void cancellationIsCooperativeAndCannotBeReused() {
+        UpdateChecker.DownloadCancellation token = new UpdateChecker.DownloadCancellation();
+        token.check();
+        token.cancel();
+        try { token.check(); fail("Cancelled download must stop"); }
+        catch (java.util.concurrent.CancellationException expected) { }
+    }
+    @Test public void promotionDoesNotOverwriteExistingFinalFile() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("pizza-promote-test");
+        java.io.File part = dir.resolve("unique.part.apk").toFile();
+        java.io.File finalApk = dir.resolve("final.apk").toFile();
+        try {
+            java.nio.file.Files.write(part.toPath(), new byte[]{1,2,3});
+            java.nio.file.Files.write(finalApk.toPath(), new byte[]{4,5,6});
+            try { UpdateChecker.commitVerifiedStage(part, finalApk); fail("Existing file must not be overwritten"); }
+            catch (Exception expected) { }
+            assertArrayEquals(new byte[]{4,5,6}, java.nio.file.Files.readAllBytes(finalApk.toPath()));
+            assertArrayEquals(new byte[]{1,2,3}, java.nio.file.Files.readAllBytes(part.toPath()));
+            assertTrue(finalApk.delete());
+            UpdateChecker.commitVerifiedStage(part, finalApk);
+            assertArrayEquals(new byte[]{1,2,3}, java.nio.file.Files.readAllBytes(finalApk.toPath()));
+        } finally { part.delete(); finalApk.delete(); dir.toFile().delete(); }
+    }
+    @Test public void explicitInstallRechecksCurrentStableIdentityAndSidecar() throws Exception {
+        String version = "99.99.99";
+        String apk = UpdateChecker.expectedUrl(version);
+        JSONObject staged = new JSONObject().put("ok", true).put("hasUpdate", true).put("latest", version)
+            .put("apkUrl", apk).put("sidecarUrl", apk + ".sha256").put("sha256", SHA).put("bytes", 123456L);
+        String goodSidecar = SHA + "  pizza-" + version + ".apk";
+        assertEquals(UpdateChecker.identity(staged), UpdateChecker.identity(UpdateChecker.confirmPublishedCandidate(staged,
+            () -> new JSONObject(staged.toString()).put("releaseNotes", "Updated notes"),
+            metadata -> goodSidecar)));
+        for (JSONObject current : new JSONObject[]{
+                new JSONObject(staged.toString()).put("hasUpdate", false),
+                new JSONObject(staged.toString()).put("sha256", "0".repeat(64)),
+                new JSONObject(staged.toString()).put("bytes", 123457L),
+                new JSONObject(staged.toString()).put("apkUrl", "https://example.com/forged.apk")}) {
+            try {
+                UpdateChecker.confirmPublishedCandidate(staged, () -> current, metadata -> {
+                    fail("Changed or withdrawn release must never reach sidecar verification");
+                    return goodSidecar;
+                });
+                fail("Changed or withdrawn release must fail closed");
+            } catch (UpdateChecker.InstallPreflightException expected) { }
+        }
+        try {
+            UpdateChecker.confirmPublishedCandidate(staged, () -> staged, metadata -> "0".repeat(64) + "  pizza-" + version + ".apk");
+            fail("Published sidecar changed");
+        } catch (UpdateChecker.InstallPreflightException expected) { }
+        try {
+            UpdateChecker.confirmPublishedCandidate(staged, () -> { throw new java.io.IOException("offline"); }, metadata -> goodSidecar);
+            fail("Offline release check must fail closed");
+        } catch (UpdateChecker.InstallPreflightException expected) { }
+        try {
+            UpdateChecker.confirmPublishedCandidate(staged, () -> staged, metadata -> { throw new java.io.IOException("withdrawn"); });
+            fail("Missing sidecar must fail closed");
+        } catch (UpdateChecker.InstallPreflightException expected) { }
+    }
     @Test public void stableUpdateReturnsIntegrityMetadata() throws Exception {
         JSONObject available = UpdateChecker.parseRelease(release(), "1.7.9");
         assertTrue(available.getBoolean("ok"));

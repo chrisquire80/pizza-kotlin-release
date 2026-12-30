@@ -48,6 +48,40 @@ final class UpdateMonitor {
             return UpdateChecker.validUpdate(data) ? data : null;
         } catch (Exception ignored) { return null; }
     }
+    /** Cache can remain visible as history, but only a successful recent check is actionable. */
+    static JSONObject freshCached(Context context) {
+        Context c = context.getApplicationContext();
+        synchronized (NOTIFY_LOCK) {
+            return !lastError(c) && UpdatePolicy.fresh(lastSuccess(c), System.currentTimeMillis()) ? cached(c) : null;
+        }
+    }
+    static boolean automaticOffer(Context context) {
+        Context c = context.getApplicationContext();
+        synchronized (NOTIFY_LOCK) {
+            JSONObject data = cached(c);
+            if (data == null) return false;
+            SharedPreferences p = prefs(c);
+            String version = data.optString("latest");
+            return UpdatePolicy.automaticOffer(version, BuildConfig.VERSION_NAME, enabled(c), lastError(c),
+                    lastSuccess(c), p.getBoolean("skip_" + version, false),
+                    p.getLong("later_" + version, 0), System.currentTimeMillis());
+        }
+    }
+    static void skip(Context context, String version) { defer(context, version, true); }
+    static void later(Context context, String version) { defer(context, version, false); }
+    private static void defer(Context context, String version, boolean skip) {
+        try {
+            if (UpdatePolicy.compareVersions(version, BuildConfig.VERSION_NAME) <= 0) return;
+        } catch (IllegalArgumentException invalid) { return; }
+        Context c = context.getApplicationContext();
+        synchronized (NOTIFY_LOCK) {
+            SharedPreferences p = prefs(c);
+            if (skip) p.edit().putBoolean("skip_" + version, true).apply();
+            else p.edit().putLong("later_" + version, System.currentTimeMillis()).apply();
+            if (version.equals(p.getString("notified_version", "")))
+                c.getSystemService(NotificationManager.class).cancel(NOTIFICATION);
+        }
+    }
     interface CheckSource { JSONObject fetch() throws Exception; }
     static boolean check(Context context, boolean force) { return check(context, force, UpdateChecker::check); }
     static boolean check(Context context, boolean force, CheckSource source) {
@@ -72,6 +106,7 @@ final class UpdateMonitor {
             }
             try {
                 JSONObject result = source.fetch();
+                if (result == null || !result.optBoolean("ok")) throw new IllegalArgumentException("Invalid update check");
                 synchronized (NOTIFY_LOCK) {
                     if (!force && (!enabled(c) || p.getLong("automatic_generation", 0) != automaticGeneration)) return true;
                     SharedPreferences.Editor done = p.edit().putLong("last_success", System.currentTimeMillis()).putBoolean("error", false);
@@ -89,6 +124,7 @@ final class UpdateMonitor {
                 synchronized (NOTIFY_LOCK) {
                     if (!force && (!enabled(c) || p.getLong("automatic_generation", 0) != automaticGeneration)) return true;
                     p.edit().putBoolean("error", true).apply();
+                    try { c.getSystemService(NotificationManager.class).cancel(NOTIFICATION); } catch (Exception ignoredNotify) { }
                 }
                 return false; // Keep previously validated metadata, but never claim current on failure.
             }
@@ -105,7 +141,7 @@ final class UpdateMonitor {
         Context c = context.getApplicationContext();
         synchronized (NOTIFY_LOCK) {
             JSONObject u = cached(c);
-            if (!enabled(c) || !notificationsAllowed(c) || u == null) return;
+            if (u == null || !automaticOffer(c) || !notificationsAllowed(c)) return;
             SharedPreferences p = prefs(c);
             String version = u.optString("latest");
             if (!UpdatePolicy.shouldNotify(version, BuildConfig.VERSION_NAME, p.getString("notified_version", ""))) return;
