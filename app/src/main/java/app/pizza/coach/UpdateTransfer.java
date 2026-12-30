@@ -62,13 +62,28 @@ public final class UpdateTransfer {
         stage = Stage.VERIFYING;
         return ++generation;
     }
+    boolean installPending(long request, String requested) {
+        return generation == request && stage == Stage.VERIFYING && matches(requested);
+    }
+    boolean invalidateInstall() {
+        if (stage != Stage.VERIFYING) return false;
+        generation++;
+        stage = Stage.READY;
+        return true;
+    }
     boolean verifiedForHandoff(long request, String requested) {
-        if (generation != request || stage != Stage.VERIFYING || !matches(requested)) return false;
+        if (!installPending(request, requested)) return false;
         stage = Stage.HANDOFF;
         return true;
     }
     boolean deferInstall(long request) {
-        if (generation != request || (stage != Stage.VERIFYING && stage != Stage.HANDOFF)) return false;
+        if (generation != request || stage != Stage.VERIFYING) return false;
+        stage = Stage.READY;
+        return true;
+    }
+    boolean completeHandoffReturn() {
+        if (stage != Stage.HANDOFF) return false;
+        generation++;
         stage = Stage.READY;
         return true;
     }

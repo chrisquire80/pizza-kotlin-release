@@ -59,6 +59,41 @@ public class UpdateCheckerTest {
             assertArrayEquals(new byte[]{1,2,3}, java.nio.file.Files.readAllBytes(finalApk.toPath()));
         } finally { part.delete(); finalApk.delete(); dir.toFile().delete(); }
     }
+    @Test public void explicitInstallRechecksCurrentStableIdentityAndSidecar() throws Exception {
+        String version = "99.99.99";
+        String apk = UpdateChecker.expectedUrl(version);
+        JSONObject staged = new JSONObject().put("ok", true).put("hasUpdate", true).put("latest", version)
+            .put("apkUrl", apk).put("sidecarUrl", apk + ".sha256").put("sha256", SHA).put("bytes", 123456L);
+        String goodSidecar = SHA + "  pizza-" + version + ".apk";
+        assertEquals(UpdateChecker.identity(staged), UpdateChecker.identity(UpdateChecker.confirmPublishedCandidate(staged,
+            () -> new JSONObject(staged.toString()).put("releaseNotes", "Updated notes"),
+            metadata -> goodSidecar)));
+        for (JSONObject current : new JSONObject[]{
+                new JSONObject(staged.toString()).put("hasUpdate", false),
+                new JSONObject(staged.toString()).put("sha256", "0".repeat(64)),
+                new JSONObject(staged.toString()).put("bytes", 123457L),
+                new JSONObject(staged.toString()).put("apkUrl", "https://example.com/forged.apk")}) {
+            try {
+                UpdateChecker.confirmPublishedCandidate(staged, () -> current, metadata -> {
+                    fail("Changed or withdrawn release must never reach sidecar verification");
+                    return goodSidecar;
+                });
+                fail("Changed or withdrawn release must fail closed");
+            } catch (UpdateChecker.InstallPreflightException expected) { }
+        }
+        try {
+            UpdateChecker.confirmPublishedCandidate(staged, () -> staged, metadata -> "0".repeat(64) + "  pizza-" + version + ".apk");
+            fail("Published sidecar changed");
+        } catch (UpdateChecker.InstallPreflightException expected) { }
+        try {
+            UpdateChecker.confirmPublishedCandidate(staged, () -> { throw new java.io.IOException("offline"); }, metadata -> goodSidecar);
+            fail("Offline release check must fail closed");
+        } catch (UpdateChecker.InstallPreflightException expected) { }
+        try {
+            UpdateChecker.confirmPublishedCandidate(staged, () -> staged, metadata -> { throw new java.io.IOException("withdrawn"); });
+            fail("Missing sidecar must fail closed");
+        } catch (UpdateChecker.InstallPreflightException expected) { }
+    }
     @Test public void stableUpdateReturnsIntegrityMetadata() throws Exception {
         JSONObject available = UpdateChecker.parseRelease(release(), "1.7.9");
         assertTrue(available.getBoolean("ok"));

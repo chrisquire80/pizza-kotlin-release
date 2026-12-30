@@ -118,9 +118,11 @@ fun PizzaUpdateDialog(vm: PizzaViewModel, offered: UpdateUi, activity: MainActiv
                             modifier = Modifier.fillMaxWidth(), enabled = downloading)
                     }
                     verifying -> {
-                        Text("Verifica finale dell’APK in corso…", color = c.fg,
+                        Text(if (stage == UpdateTransfer.Stage.HANDOFF) "Conferma l’installazione in Android."
+                            else "Verifica del rilascio ufficiale e dell’APK in corso…", color = c.fg,
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = c.accent2, trackColor = c.inset)
+                        if (stage == UpdateTransfer.Stage.VERIFYING)
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = c.accent2, trackColor = c.inset)
                         PizzaButton("Installa aggiornamento", {}, Btn.Secondary, fill = true,
                             modifier = Modifier.fillMaxWidth(), enabled = false)
                     }
@@ -134,10 +136,13 @@ fun PizzaUpdateDialog(vm: PizzaViewModel, offered: UpdateUi, activity: MainActiv
                     stage == UpdateTransfer.Stage.READY -> {
                         Text("Download completato", color = c.fg, fontWeight = FontWeight.Bold,
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                        Text("Firma e SHA-256 verificati. L’APK sarà ricontrollato prima dell’installazione.",
+                        Text("Firma e SHA-256 verificati in locale. Rilascio ufficiale e APK saranno ricontrollati prima dell’installazione.",
                             color = c.muted, style = MaterialTheme.typography.bodySmall)
                         PizzaButton("Installa aggiornamento", { vm.installUpdate(activity) }, Btn.Primary,
                             fill = true, modifier = Modifier.fillMaxWidth(), brandPrimary = true)
+                        if (vm.updateInstallError != null)
+                            PizzaButton("Controlla aggiornamenti", { vm.checkUpdate() }, Btn.Secondary,
+                                fill = true, modifier = Modifier.fillMaxWidth())
                         Text("I tuoi dati restano nell’app. Android chiederà conferma.",
                             color = c.muted, style = MaterialTheme.typography.bodySmall)
                     }

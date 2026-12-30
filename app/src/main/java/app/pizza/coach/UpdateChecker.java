@@ -156,13 +156,40 @@ final class UpdateChecker {
         return content != null && (content.trim().equals(expectedHash + "  " + filename) ||
                 content.trim().equals(expectedHash + " *" + filename));
     }
-    private static void verifySidecar(JSONObject update) throws Exception {
+    private static String publishedSidecar(JSONObject update) throws Exception {
         HttpURLConnection c = openDownload(update.getString("sidecarUrl"));
-        try {
-            String content = readText(c, 1024);
-            if (!validSidecar(content, update.getString("latest"), update.getString("sha256")))
-                throw new IllegalArgumentException("Checksum pubblicato non corrispondente");
-        } finally { c.disconnect(); }
+        try { return readText(c, 1024); }
+        finally { c.disconnect(); }
+    }
+    private static void verifySidecar(JSONObject update) throws Exception {
+        if (!validSidecar(publishedSidecar(update), update.getString("latest"), update.getString("sha256")))
+            throw new IllegalArgumentException("Checksum pubblicato non corrispondente");
+    }
+    interface CurrentRelease { JSONObject fetch() throws Exception; }
+    interface CurrentSidecar { String fetch(JSONObject metadata) throws Exception; }
+    static final class InstallPreflightException extends IllegalStateException {
+        InstallPreflightException(String message) { super(message); }
+    }
+
+    /** At the actual Install tap, corroborate cached identity with the authoritative current
+     * stable release and its published sidecar. Withdrawal, replacement or offline fail closed. */
+    static JSONObject confirmPublishedCandidate(JSONObject offered, CurrentRelease release, CurrentSidecar sidecar) throws Exception {
+        JSONObject current;
+        try { current = release.fetch(); }
+        catch (Exception offline) {
+            throw new InstallPreflightException("Rilascio ufficiale non verificabile. Controlla la rete e riprova.");
+        }
+        String id = identity(offered);
+        if (id.isEmpty() || !id.equals(identity(current)))
+            throw new InstallPreflightException("Il rilascio ufficiale è cambiato o non è più disponibile. Controlla aggiornamenti.");
+        String checksum;
+        try { checksum = sidecar.fetch(current); }
+        catch (Exception offline) {
+            throw new InstallPreflightException("Checksum pubblicato non verificabile. Controlla la rete e riprova.");
+        }
+        if (!validSidecar(checksum, current.getString("latest"), current.getString("sha256")))
+            throw new InstallPreflightException("Checksum pubblicato modificato. Installazione bloccata. Controlla aggiornamenti.");
+        return current;
     }
 
     interface Progress { void report(int percent); }
@@ -223,10 +250,11 @@ final class UpdateChecker {
     /** Explicit Install tap: re-hash and check package/current signing certificate off the UI thread;
      * only this method can mint the short-lived one-shot handoff token. */
     static VerifiedApk prepareInstall(Context context, JSONObject update) throws Exception {
-        File file = stagedFile(context, update);
-        verifyFinal(context, file, update);
-        return new VerifiedApk(file.getCanonicalFile(), update.getString("latest"),
-                update.getString("sha256"), update.getLong("bytes"), context.getPackageName());
+        JSONObject current = confirmPublishedCandidate(update, UpdateChecker::check, UpdateChecker::publishedSidecar);
+        File file = stagedFile(context, current);
+        verifyFinal(context, file, current);
+        return new VerifiedApk(file.getCanonicalFile(), current.getString("latest"),
+                current.getString("sha256"), current.getLong("bytes"), context.getPackageName());
     }
 
     /** Same private directory: hard-link publication is atomic and never replaces an existing path.
@@ -250,7 +278,7 @@ final class UpdateChecker {
             throw new IllegalArgumentException("Percorso cache non valido");
         if (out.exists()) {
             try { verifyFinal(context, out, update); }
-            catch (Exception invalidCache) { throw new IllegalStateException("APK in cache non valido. Svuota solo la cache di Pizza e riprova."); }
+            catch (Exception invalidCache) { throw new IllegalStateException("APK in cache non valido. Nelle impostazioni Android di Pizza svuota solo la cache, non cancellare i dati, poi riprova."); }
             cancellation.check();
             progress.report(100);
             return;

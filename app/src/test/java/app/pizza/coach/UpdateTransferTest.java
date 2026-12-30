@@ -36,7 +36,10 @@ public class UpdateTransferTest {
         assertFalse(state.verifiedForHandoff(request, "1.7.23/changed/10"));
         assertTrue(state.verifiedForHandoff(request, "1.7.23/hash/10"));
         assertFalse(state.verifiedForHandoff(request, "1.7.23/hash/10"));
-        assertTrue(state.deferInstall(request));
+        assertEquals(0, state.beginInstall("1.7.23/hash/10"));
+        assertFalse(state.invalidateInstall()); // hold HANDOFF until the actual lifecycle return.
+        assertFalse(state.deferInstall(request));
+        assertTrue(state.completeHandoffReturn());
         assertEquals(UpdateTransfer.Stage.READY, state.stage());
     }
     @Test public void cancelledTransferWaitsForCleanupRejectsOldCallbacks() {
@@ -68,5 +71,20 @@ public class UpdateTransferTest {
         state.offer("1.7.24/new2/11");
         assertEquals(UpdateTransfer.Stage.AVAILABLE, state.stage());
         assertEquals(0, state.beginInstall("1.7.24/new/11"));
+    }
+    @Test public void leavingForegroundInvalidatesInstallConsentEvenIfUserReturns() {
+        UpdateTransfer state = offered();
+        state.downloaded(state.beginDownload("1.7.23/hash/10"));
+        long obsolete = state.beginInstall("1.7.23/hash/10");
+        assertTrue(state.installPending(obsolete, "1.7.23/hash/10"));
+        assertTrue(state.invalidateInstall());
+        assertEquals(UpdateTransfer.Stage.READY, state.stage());
+        assertFalse(state.installPending(obsolete, "1.7.23/hash/10"));
+        assertFalse(state.verifiedForHandoff(obsolete, "1.7.23/hash/10"));
+        long current = state.beginInstall("1.7.23/hash/10");
+        assertNotEquals(obsolete, current);
+        assertFalse(state.failed(obsolete));
+        assertFalse(state.verifiedForHandoff(obsolete, "1.7.23/hash/10"));
+        assertTrue(state.verifiedForHandoff(current, "1.7.23/hash/10"));
     }
 }

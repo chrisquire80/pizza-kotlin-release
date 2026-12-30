@@ -72,6 +72,7 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     private var checkingUpdate = false
     private var manualOfferRequested = false
     private var updateForeground = false
+    private var installerHandoffPaused = false
     private var startupUpdateShown = false
     private var disposed = false
     val updateBusy get() = updateStatus == UpdateStatus.CHECKING || updateStage in setOf(
@@ -604,7 +605,21 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     fun setUpdateForeground(foreground: Boolean) {
         updateForeground = foreground
         // A completed manual check must not surprise the user on a later return.
-        if (!foreground) manualOfferRequested = false
+        if (!foreground) {
+            manualOfferRequested = false
+            if (transfer.stage() == UpdateTransfer.Stage.HANDOFF) {
+                installerHandoffPaused = true
+            } else if (transfer.invalidateInstall()) {
+                updateNotice = "Installazione sospesa. Torna in Pizza e tocca Installa aggiornamento."
+                publishTransfer()
+            }
+        } else if (installerHandoffPaused) {
+            installerHandoffPaused = false
+            if (transfer.completeHandoffReturn()) {
+                updateNotice = "Se l’installazione è stata annullata, puoi riprovare."
+                publishTransfer()
+            }
+        }
     }
 
     fun updateWorkflowBusy(): Boolean =
@@ -833,7 +848,7 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val verified = UpdateChecker.prepareInstall(app, metadata)
                 main.post {
-                    if (disposed) return@post
+                    if (disposed || !transfer.installPending(job, offered.identity)) return@post
                     if (!updateDialogOpen || !resumed(activity) || updateMetadata(offered) == null) {
                         if (transfer.deferInstall(job)) {
                             updateNotice = "Torna in Pizza e tocca Installa aggiornamento."
@@ -851,7 +866,7 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     if (!transfer.verifiedForHandoff(job, offered.identity)) return@post
                     runCatching { UpdateChecker.install(activity, verified) }.onSuccess {
-                        transfer.deferInstall(job)
+                        // Hold HANDOFF until an actual pause followed by resume; queued taps cannot start again.
                         updateNotice = "Conferma l’installazione richiesta da Android."
                     }.onFailure { err ->
                         transfer.failed(job)
@@ -862,7 +877,11 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: Exception) {
                 main.post {
-                    if (disposed || !transfer.failed(job)) return@post
+                    if (disposed || !transfer.installPending(job, offered.identity)) return@post
+                    // A publication/network preflight failure leaves only the locally verified file ready.
+                    // Another Install tap re-fetches official metadata and the sidecar; no stale token survives.
+                    if (e is UpdateChecker.InstallPreflightException) transfer.deferInstall(job)
+                    else transfer.failed(job)
                     updateInstallError = updateError(e, "Verifica dell’APK non riuscita. Riprova.")
                     publishTransfer()
                     refreshUpdateState()
