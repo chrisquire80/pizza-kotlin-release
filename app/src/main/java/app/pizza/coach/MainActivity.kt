@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.WindowManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -63,10 +64,23 @@ import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
+    private var startupUpdateWindow = false
+    private var startupUpdateAt = 0L
+    override fun onUserInteraction() {
+        // Any actual tap/key ends the unsolicited startup window. Never interrupt a form or preparation.
+        startupUpdateWindow = false
+        super.onUserInteraction()
+    }
+    fun canPromptAtStartup(): Boolean = startupUpdateWindow &&
+        SystemClock.elapsedRealtime() - startupUpdateAt in 0L..5000L &&
+        hasWindowFocus() && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val initialQuery = intent?.data?.query
         val initialUpdates = intent?.getBooleanExtra(UpdateMonitor.EXTRA_OPEN_UPDATES, false) == true
+        startupUpdateWindow = savedInstanceState == null && initialQuery.isNullOrBlank() && !initialUpdates
+        startupUpdateAt = SystemClock.elapsedRealtime()
         intent?.removeExtra(UpdateMonitor.EXTRA_OPEN_UPDATES)
         runCatching { UpdateWorker.schedule(this) }
         setContent { Root(initialQuery, initialUpdates) }
@@ -74,6 +88,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        startupUpdateWindow = false
         setIntent(intent)
         pendingQuery = intent.data?.query
         if (intent.getBooleanExtra(UpdateMonitor.EXTRA_OPEN_UPDATES, false)) {
@@ -150,12 +165,17 @@ private fun PizzaRoot(initialQuery: String?, initialUpdates: Boolean) {
     val ui = vm.ui
     val life = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(life, vm) {
+        vm.setUpdateForeground(life.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) vm.flushDraft()
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) vm.refreshUpdateState()
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                vm.setUpdateForeground(true)
+                vm.refreshUpdateState()
+            }
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) vm.setUpdateForeground(false)
         }
         life.addObserver(observer)
-        onDispose { life.removeObserver(observer); vm.flushDraft() }
+        onDispose { life.removeObserver(observer); vm.setUpdateForeground(false); vm.flushDraft() }
     }
     val snack = remember { SnackbarHostState() }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -187,6 +207,7 @@ private fun PizzaRoot(initialQuery: String?, initialUpdates: Boolean) {
                 vm.openUpdates()
             }
             vm.tick()
+            vm.maybeOpenStartupUpdate((context as MainActivity).canPromptAtStartup())
             delay(1000)
         }
     }
@@ -250,8 +271,11 @@ private fun PizzaRoot(initialQuery: String?, initialUpdates: Boolean) {
                     extraLarge = RoundedCornerShape(26.dp)
                 )
             ) {
-                if (vm.showChangelog) ChangelogDialog { vm.dismissChangelog() }
-                if (vm.askPreset) PresetDialog(
+                if (vm.updateDialogOpen) vm.update?.let {
+                    PizzaUpdateDialog(vm, it, context as MainActivity)
+                }
+                if (vm.showChangelog && !vm.updateDialogOpen) ChangelogDialog { vm.dismissChangelog() }
+                if (vm.askPreset && !vm.updateDialogOpen) PresetDialog(
                     suggested = (if (ui.style == "teglia") "Teglia " else if (ui.style == "pala") "Pala " else "Impasto ") + fmt(ui.dough.hydration) + "%",
                     onDismiss = { vm.askPreset = false },
                     onSave = { vm.savePreset(it) }
@@ -290,7 +314,8 @@ private fun PizzaRoot(initialQuery: String?, initialUpdates: Boolean) {
                                     Text(vm.persistenceNotice, color = colors.warn, style = MaterialTheme.typography.labelMedium)
                                 }
                             }
-                            if (vm.tab != Tab.ALTRO) vm.update?.let { upd ->
+                            if (vm.tab != Tab.ALTRO && vm.automaticUpdateVisible &&
+                                vm.updateStatus == UpdateStatus.AVAILABLE && !vm.updateWorkflowBusy()) vm.update?.let { upd ->
                                 PizzaCard(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Column(Modifier.weight(1f).padding(end = 8.dp)) {

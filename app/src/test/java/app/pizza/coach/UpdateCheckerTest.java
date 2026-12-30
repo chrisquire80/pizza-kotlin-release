@@ -27,6 +27,38 @@ public class UpdateCheckerTest {
                 .put(new JSONObject().put("name", "pizza-" + VERSION + ".apk.sha256")
                     .put("browser_download_url", URL + ".sha256").put("size", 84)));
     }
+    @Test public void releaseNotesComeOnlyFromStableMetadataAndAreBounded() throws Exception {
+        JSONObject r = release().put("body", "Novità\nCorrezione\u202e");
+        assertEquals("Novità\nCorrezione", UpdateChecker.parseRelease(r, "1.7.20").getString("releaseNotes"));
+        assertEquals("", UpdateChecker.parseRelease(release(), "1.7.20").getString("releaseNotes"));
+        r.put("body", "A".repeat(9000));
+        assertTrue(UpdateChecker.parseRelease(r, "1.7.20").getString("releaseNotes").length() <= 6000);
+        r.put("body", new JSONObject().put("html", "not a string"));
+        assertEquals("", UpdateChecker.parseRelease(r, "1.7.20").getString("releaseNotes"));
+    }
+    @Test public void cancellationIsCooperativeAndCannotBeReused() {
+        UpdateChecker.DownloadCancellation token = new UpdateChecker.DownloadCancellation();
+        token.check();
+        token.cancel();
+        try { token.check(); fail("Cancelled download must stop"); }
+        catch (java.util.concurrent.CancellationException expected) { }
+    }
+    @Test public void promotionDoesNotOverwriteExistingFinalFile() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("pizza-promote-test");
+        java.io.File part = dir.resolve("unique.part.apk").toFile();
+        java.io.File finalApk = dir.resolve("final.apk").toFile();
+        try {
+            java.nio.file.Files.write(part.toPath(), new byte[]{1,2,3});
+            java.nio.file.Files.write(finalApk.toPath(), new byte[]{4,5,6});
+            try { UpdateChecker.commitVerifiedStage(part, finalApk); fail("Existing file must not be overwritten"); }
+            catch (Exception expected) { }
+            assertArrayEquals(new byte[]{4,5,6}, java.nio.file.Files.readAllBytes(finalApk.toPath()));
+            assertArrayEquals(new byte[]{1,2,3}, java.nio.file.Files.readAllBytes(part.toPath()));
+            assertTrue(finalApk.delete());
+            UpdateChecker.commitVerifiedStage(part, finalApk);
+            assertArrayEquals(new byte[]{1,2,3}, java.nio.file.Files.readAllBytes(finalApk.toPath()));
+        } finally { part.delete(); finalApk.delete(); dir.toFile().delete(); }
+    }
     @Test public void stableUpdateReturnsIntegrityMetadata() throws Exception {
         JSONObject available = UpdateChecker.parseRelease(release(), "1.7.9");
         assertTrue(available.getBoolean("ok"));

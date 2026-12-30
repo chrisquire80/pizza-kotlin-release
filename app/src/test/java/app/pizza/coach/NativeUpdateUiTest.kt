@@ -19,12 +19,12 @@ class NativeUpdateFixtureApp : Application() {
         getSharedPreferences("pizza_kotlin_meta", Context.MODE_PRIVATE).edit().putString("seen", APP_VER).commit()
         val version = "99.99.99"
         val apk = UpdateChecker.expectedUrl(version)
-        val data = JSONObject().put("ok", true).put("hasUpdate", true).put("latest", version)
+        val data = JSONObject().put("releaseNotes", "Note sintetiche dal rilascio").put("ok", true).put("hasUpdate", true).put("latest", version)
             .put("apkUrl", apk).put("sidecarUrl", apk + ".sha256").put("sha256", "0".repeat(64)).put("bytes", 1234L)
         getSharedPreferences("pizza_update_monitor", Context.MODE_PRIVATE).edit().clear()
             .putBoolean("automatic", false).putBoolean("notification_permission_asked", true)
             .putString("available", data.toString()).putInt("checked_build", BuildConfig.VERSION_CODE)
-            .putLong("last_success", 1700000000000L).commit()
+            .putLong("last_success", System.currentTimeMillis()).commit()
     }
 }
 
@@ -34,38 +34,62 @@ class NativeUpdateFixtureApp : Application() {
 class NativeUpdateUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test fun cachedBannerRoutesToSettingsWithoutStartingInstaller() {
+    @Test fun settingsRoutesToDialogAndSkipDoesNotBlockManualReopen() {
         compose.waitForIdle()
         compose.runOnIdle {
-            org.junit.Assert.assertNotNull("Synthetic cache must be valid", UpdateMonitor.cached(compose.activity))
-            org.junit.Assert.assertFalse("Network check disabled for fixture", UpdateMonitor.enabled(compose.activity))
             val vm = androidx.lifecycle.ViewModelProvider(compose.activity)[PizzaViewModel::class.java]
             val app = vm.getApplication<Application>()
             val cached = requireNotNull(UpdateMonitor.cached(compose.activity))
-            // Simulate a completed worker write while the UI is open, using exactly the app
-            // context the ViewModel reads; no network or private real data.
             app.getSharedPreferences("pizza_update_monitor", Context.MODE_PRIVATE).edit()
                 .putBoolean("automatic", false).putString("available", cached.toString())
-                .putInt("checked_build", BuildConfig.VERSION_CODE).putLong("last_success", 1700000000000L).commit()
-            org.junit.Assert.assertNotNull("Synthetic cache visible from ViewModel application", UpdateMonitor.cached(app))
-            // Deliver persisted metadata exactly as the production ON_RESUME/tick does.
+                .putInt("checked_build", BuildConfig.VERSION_CODE).putLong("last_success", System.currentTimeMillis()).commit()
             vm.refreshUpdateState()
-            org.junit.Assert.assertEquals("Synthetic cache must reach the ViewModel (state ${vm.updateStatus})", "99.99.99", vm.update?.latest)
+            org.junit.Assert.assertEquals("Synthetic cache must reach the ViewModel", "99.99.99", vm.update?.latest)
+            org.junit.Assert.assertFalse("Network check disabled for fixture", UpdateMonitor.enabled(app))
         }
-        try {
-            compose.waitUntil(10000L) {
-                compose.onAllNodesWithText("Apri aggiornamenti").fetchSemanticsNodes().isNotEmpty()
-            }
-        } catch (e: Throwable) {
-            throw AssertionError("Update banner absent: " + compose.onRoot(useUnmergedTree = true).printToString(), e)
-        }
-        compose.onNodeWithText("Apri aggiornamenti").assertHasClickAction().performClick()
+        compose.onNodeWithText("Altro", ignoreCase = true).assertHasClickAction().performClick()
         compose.onNodeWithText("Aggiornamento app").assertExists()
         compose.onNodeWithText("Nuova versione 99.99.99 disponibile").assertExists()
         compose.onNodeWithText("Controlla aggiornamenti").assertIsEnabled().assertHasClickAction()
-        compose.onNodeWithText("Aggiorna").assertIsEnabled().assertHasClickAction()
+        compose.onNodeWithText("Aggiorna", substring = false).performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("Una nuova versione è disponibile.").assertExists()
+        compose.onNodeWithText("Note sintetiche dal rilascio").assertExists()
+        compose.onNodeWithText("Scarica aggiornamento").assertIsEnabled().assertHasClickAction()
+        compose.onNodeWithText("Installa aggiornamento").assertDoesNotExist()
+        // Synthetic release: never click actual download or installer.
+        compose.onNodeWithText("Salta questa versione").performScrollTo().assertHasClickAction().performClick()
+        compose.onNodeWithText("Una nuova versione è disponibile.").assertDoesNotExist()
+        compose.onNodeWithText("Aggiorna", substring = false).performScrollTo().performClick()
+        compose.onNodeWithText("Una nuova versione è disponibile.").assertExists()
+        compose.onNodeWithText("Più tardi").performScrollTo().performClick()
+        compose.onNodeWithText("Una nuova versione è disponibile.").assertDoesNotExist()
         compose.onNodeWithText("Ultimo controllo riuscito", substring = true).assertExists()
         compose.onNodeWithText("Controllo automatico").assertExists()
-        // Synthetic release only; never click the installer, download or change real data.
+    }
+    @Test fun startupPromptIsBlockedByActiveTimerAndDoesNotRepeat() {
+        compose.waitForIdle()
+        compose.runOnIdle {
+            val vm = androidx.lifecycle.ViewModelProvider(compose.activity)[PizzaViewModel::class.java]
+            val app = vm.getApplication<Application>()
+            val cached = requireNotNull(UpdateMonitor.cached(compose.activity))
+            val prefs = app.getSharedPreferences("pizza_update_monitor", Context.MODE_PRIVATE)
+            prefs.edit().putBoolean("automatic", true).putString("available", cached.toString())
+                .putInt("checked_build", BuildConfig.VERSION_CODE).putLong("last_success", System.currentTimeMillis()).commit()
+            vm.refreshUpdateState()
+            vm.setUpdateForeground(true)
+            vm.maybeOpenStartupUpdate(false)
+            org.junit.Assert.assertFalse(vm.updateDialogOpen)
+            vm.timer = TimerUi(running = true, leftSec = 60)
+            vm.maybeOpenStartupUpdate(true)
+            org.junit.Assert.assertFalse("Do not interrupt an active oven timer", vm.updateDialogOpen)
+            vm.timer = TimerUi()
+            vm.maybeOpenStartupUpdate(true)
+            org.junit.Assert.assertTrue(vm.updateDialogOpen)
+            vm.dismissUpdateDialog()
+            prefs.edit().remove("later_99.99.99").commit()
+            vm.refreshUpdateState()
+            vm.maybeOpenStartupUpdate(true)
+            org.junit.Assert.assertFalse("Never repeat during the same startup", vm.updateDialogOpen)
+        }
     }
 }
