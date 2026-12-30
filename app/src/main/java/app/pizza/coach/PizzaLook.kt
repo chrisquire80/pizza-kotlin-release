@@ -423,7 +423,8 @@ fun PizzaButton(
     fill: Boolean = false,
     modifier: Modifier = Modifier,
     brandPrimary: Boolean = false,
-    accessibilityLabel: String? = null
+    accessibilityLabel: String? = null,
+    enabled: Boolean = true
 ) {
     val c = LocalPizzaColors.current
     val bg = when {
@@ -460,7 +461,7 @@ fun PizzaButton(
                 .clip(BtnShape)
                 .background(bg)
                 .border(1.dp, border, BtnShape)
-                .clickable(role = Role.Button, onClick = onClick)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .then(if (accessibilityLabel != null) Modifier.semantics { contentDescription = accessibilityLabel } else Modifier)
                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 .padding(horizontal = if (compact) 8.dp else 14.dp, vertical = if (compact) 8.dp else 11.dp),

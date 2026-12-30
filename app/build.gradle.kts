@@ -20,8 +20,8 @@ android {
         applicationId = "app.pizza.coach"
         minSdk = 26
         targetSdk = 36
-        versionCode = 18
-        versionName = "1.7.20"
+        versionCode = 19
+        versionName = "1.7.21"
     }
     buildFeatures {
         compose = true
@@ -69,6 +69,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.work:work-runtime:2.10.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation(composeBom)
     testImplementation("androidx.compose.ui:ui-test-junit4")

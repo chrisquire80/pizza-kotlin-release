@@ -2,6 +2,8 @@ package app.pizza.coach
 
 import android.Manifest
 import android.app.Application
+import android.net.Uri
+import android.provider.Settings
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -43,11 +45,27 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
     var askPreset by mutableStateOf(false)
     var update by mutableStateOf<UpdateUi?>(null)
         private set
-    var updateStatus by mutableStateOf(UpdateStatus.CHECKING)
+    var updateStatus by mutableStateOf(UpdateStatus.IDLE)
         private set
-    var updateInstallError by mutableStateOf(false)
+    var updateInstallError by mutableStateOf<String?>(null)
         private set
-    private var manualUpdateCheck = false
+    var updateNotice by mutableStateOf<String?>(null)
+        private set
+    var updateProgress by mutableStateOf<Int?>(null)
+        private set
+    var autoUpdateCheck by mutableStateOf(UpdateMonitor.enabled(app))
+        private set
+    var updateLastSuccess by mutableStateOf(0L)
+        private set
+    var updateNotificationsAllowed by mutableStateOf(UpdateMonitor.notificationsAllowed(app))
+        private set
+    var updateFocus by mutableStateOf(0)
+        private set
+    private var checkingUpdate = false
+    private var installingUpdate = false
+    private var disposed = false
+    val updateBusy get() = updateStatus == UpdateStatus.CHECKING || updateProgress != null
+
     var timer by mutableStateOf(TimerUi())
     var weighed by mutableStateOf(setOf<String>())
         private set
@@ -91,7 +109,8 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         TimerRearm.rearm(app)
         FridayReminderScheduler.rescheduleIfEnabled(app)
         NativeEvents.setListener { fn, json -> main.post { onNative(fn, json) } }
-        UpdateChecker.checkAsync(app)
+        refreshUpdateState()
+        if (autoUpdateCheck) checkUpdate(force = false)
         val meta = app.getSharedPreferences("pizza_kotlin_meta", Context.MODE_PRIVATE)
         if (meta.getString("seen", "") != APP_VER) showChangelog = true
         if (store.state.optString("placeMode", "none") != "none" && forecastSamples.isEmpty()) {
@@ -128,6 +147,7 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun tick() {
         store.retrySave()
+        refreshUpdateState()
         val now = System.currentTimeMillis()
         if (now >= checkWeatherAt) {
             checkWeatherAt = now + 60_000L
@@ -562,21 +582,125 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         }
         publish()
     }
-    fun checkUpdate() {
-        if (updateStatus == UpdateStatus.CHECKING) {
-            manualUpdateCheck = true
+    fun openUpdates() {
+        selectTab(Tab.ALTRO)
+        updateFocus++
+    }
+    fun refreshUpdateState() {
+        val app = getApplication<Application>()
+        autoUpdateCheck = UpdateMonitor.enabled(app)
+        val notificationsNow = UpdateMonitor.notificationsAllowed(app)
+        if (!updateNotificationsAllowed && notificationsNow) runCatching { UpdateMonitor.notifyCached(app) }
+        updateNotificationsAllowed = notificationsNow
+        updateLastSuccess = UpdateMonitor.lastSuccess(app)
+        if (checkingUpdate || installingUpdate) return
+        val cached = UpdateMonitor.cached(app)
+        update = cached?.let { UpdateUi(it.optString("latest"), it.optString("apkUrl")) }
+        updateStatus = when {
+            UpdateMonitor.lastError(app) -> UpdateStatus.ERROR
+            update != null -> UpdateStatus.AVAILABLE
+            updateLastSuccess > 0L -> UpdateStatus.CURRENT
+            else -> UpdateStatus.IDLE
+        }
+    }
+    fun setAutomaticUpdates(enabled: Boolean) {
+        val app = getApplication<Application>()
+        UpdateMonitor.setEnabled(app, enabled)
+        autoUpdateCheck = enabled
+        if (enabled) {
+            runCatching { UpdateWorker.schedule(app) }
+            checkUpdate(force = false)
+        } else runCatching { UpdateWorker.cancel(app) }
+    }
+    fun checkUpdate(force: Boolean = true) {
+        if (checkingUpdate || installingUpdate) return
+        checkingUpdate = true
+        updateStatus = UpdateStatus.CHECKING
+        updateInstallError = null
+        updateNotice = null
+        val app = getApplication<Application>()
+        Thread({
+            val ok = UpdateMonitor.check(app, force)
+            main.post {
+                if (disposed) return@post
+                checkingUpdate = false
+                refreshUpdateState()
+                if (force) toast = when {
+                    !ok -> "Controllo non riuscito. Riprova."
+                    update != null -> "Nuova versione ${update?.latest} disponibile"
+                    else -> "Sei già all’ultima versione"
+                }
+            }
+        }, "pizza-update-check").start()
+    }
+    fun installUpdate(activity: MainActivity) {
+        if (checkingUpdate || installingUpdate) return
+        val app = getApplication<Application>()
+        val offered = update ?: return
+        val metadata = UpdateMonitor.cached(app)
+        if (metadata == null || metadata.optString("latest") != offered.latest) {
+            refreshUpdateState()
+            updateInstallError = "Disponibilità cambiata. Controlla di nuovo."
             return
         }
-        updateStatus = UpdateStatus.CHECKING
-        updateInstallError = false
-        update = null
-        manualUpdateCheck = true
-        UpdateChecker.checkAsync(getApplication())
-    }
-    fun installUpdate() {
-        val url = update?.apkUrl ?: return
-        updateInstallError = false
-        UpdateChecker.downloadAndInstall(getApplication(), url)
+        updateInstallError = null
+        updateNotice = null
+        try {
+            if (!app.packageManager.canRequestPackageInstalls()) {
+                activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}")))
+                updateNotice = "Consenti l’installazione da Pizza, poi riprova."
+                return
+            }
+        } catch (_: Exception) {
+            updateInstallError = "Impossibile aprire le impostazioni di installazione."
+            return
+        }
+        // Never start an upgrade if a pending recipe/diary write cannot be confirmed.
+        flushDraft()
+        if (store.pendingSave && !store.save(syncNative = false)) {
+            updateInstallError = "Salva le modifiche locali prima di aggiornare. Riprova."
+            return
+        }
+        installingUpdate = true
+        updateProgress = 0
+        Thread({
+            try {
+                val file = UpdateChecker.download(app, metadata) { progress ->
+                    main.post { if (!disposed && installingUpdate) updateProgress = progress }
+                }
+                main.post {
+                    if (disposed) return@post
+                    installingUpdate = false
+                    updateProgress = null
+                    // Activity might have gone into the background during download.
+                    if (activity.isFinishing || activity.isDestroyed ||
+                        !activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                        updateNotice = "APK verificato. Torna in Pizza e tocca Aggiorna."
+                        return@post
+                    }
+                    flushDraft()
+                    if (store.pendingSave && !store.save(syncNative = false)) {
+                        updateInstallError = "Modifiche locali non salvate. Aggiornamento sospeso."
+                        return@post
+                    }
+                    runCatching { UpdateChecker.install(activity, file) }.onSuccess {
+                        updateNotice = "APK verificato. Conferma l’installazione richiesta da Android."
+                    }.onFailure { err ->
+                        updateInstallError = if (err is IllegalArgumentException) err.message ?: "APK non valido"
+                            else "Impossibile aprire l’installazione Android. Riprova."
+                    }
+                }
+            } catch (e: Exception) {
+                main.post {
+                    if (disposed) return@post
+                    installingUpdate = false
+                    updateProgress = null
+                    updateInstallError = if (e is IllegalArgumentException || e is IllegalStateException)
+                        e.message?.takeIf { it.isNotBlank() } ?: "Download non riuscito. Riprova."
+                    else "Download non riuscito. Riprova."
+                }
+            }
+        }, "pizza-update-download").start()
     }
     fun addMulti(sec: Int, label: String) {
         store.addMulti(sec, label)
@@ -602,6 +726,7 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
         persistenceNotice = store.persistenceNotice
     }
     override fun onCleared() {
+        disposed = true
         flushDraft()
         super.onCleared()
     }
@@ -680,26 +805,6 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
             noticeScope = "telegram"
             toast = text
             publish()
-        } else if (fn == "pizzaUpdateResult") {
-            val ok = o.optBoolean("ok")
-            val has = ok && o.optBoolean("hasUpdate") && o.optString("apkUrl").isNotBlank()
-            update = if (has) UpdateUi(o.optString("latest"), o.optString("apkUrl")) else null
-            updateStatus = when {
-                !ok -> UpdateStatus.ERROR
-                has -> UpdateStatus.AVAILABLE
-                else -> UpdateStatus.CURRENT
-            }
-            if (manualUpdateCheck) {
-                toast = when (updateStatus) {
-                    UpdateStatus.ERROR -> "Controllo non riuscito. Riprova."
-                    UpdateStatus.AVAILABLE -> "Nuova versione ${o.optString("latest")} disponibile"
-                    else -> "Sei già all’ultima versione"
-                }
-                manualUpdateCheck = false
-            }
-        } else if (fn == "pizzaUpdateInstallResult") {
-            updateInstallError = !o.optBoolean("ok")
-            if (updateInstallError) toast = "Download non riuscito. Riprova."
         }
     }
 
@@ -819,7 +924,7 @@ class PizzaViewModel(app: Application) : AndroidViewModel(app) {
 enum class Tab(val label: String) { IMPASTO("Impasto"), TIMELINE("Timeline"), SPESA("Spesa"), DIARIO("Diario"), ALTRO("Altro") }
 
 data class TimerUi(val running: Boolean = false, val leftSec: Int = 0, val totalSec: Int = 80, val label: String = "Timer", val watchOnly: Boolean = false)
-enum class UpdateStatus { CHECKING, CURRENT, AVAILABLE, ERROR }
+enum class UpdateStatus { IDLE, CHECKING, CURRENT, AVAILABLE, ERROR }
 data class UpdateUi(val latest: String, val apkUrl: String)
 data class IslandUi(val enabled: Boolean, val permitted: Boolean)
 data class TelegramUi(val configured: Boolean, val hasToken: Boolean, val chatId: String)

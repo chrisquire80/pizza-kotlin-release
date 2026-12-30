@@ -21,6 +21,7 @@ import org.robolectric.annotation.GraphicsMode
 class DiaryInsightsFixtureApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        getSharedPreferences("pizza_update_monitor", android.content.Context.MODE_PRIVATE).edit().clear().putBoolean("automatic", false).putBoolean("notification_permission_asked", true).commit()
         PizzaStore.writeDefaults(this)
         val journal = PizzaJournal(filesDir)
         val state = requireNotNull(journal.load().data).state

@@ -118,6 +118,7 @@ class DiaryPersistenceTest {
 
     @Test fun viewModelKeepsDraftWhenSavingFails() {
         seed()
+        app.getSharedPreferences("pizza_update_monitor", android.content.Context.MODE_PRIVATE).edit().clear().putBoolean("automatic", false).commit()
         val vm = PizzaViewModel(app)
         val draft = DiaryDraft("Nuova", note = "Conserva", photo = "data:image/jpeg;base64,AAE=")
         vm.updateDraft(draft)

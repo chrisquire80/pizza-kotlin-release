@@ -23,6 +23,7 @@ import java.io.File
 class ShotApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        getSharedPreferences("pizza_update_monitor", android.content.Context.MODE_PRIVATE).edit().clear().putBoolean("automatic", false).putBoolean("notification_permission_asked", true).commit()
         if (!PizzaStore.exists(this)) PizzaStore.writeDefaults(this)
         val journal = PizzaJournal(filesDir)
         val stored = journal.load().data!!
